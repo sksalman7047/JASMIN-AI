@@ -10,14 +10,13 @@ permissions:
 jobs:
   extract:
     runs-on: ubuntu-latest
-
     steps:
-      - name: Checkout repository
+      - name: Checkout
         uses: actions/checkout@v4
-          with:
-    token: ${{ secrets.GH_PAT }}
+        with:
+          token: ${{ secrets.GH_PAT }}
 
-      - name: Extract project ZIP
+      - name: Extract ZIP
         run: |
           mkdir extracted
           unzip -q JasminAI_Phone_Setup_Starter.zip -d extracted
@@ -25,7 +24,7 @@ jobs:
           rm -rf extracted
           rm -f JasminAI_Phone_Setup_Starter.zip
 
-      - name: Commit extracted files
+      - name: Commit files
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
