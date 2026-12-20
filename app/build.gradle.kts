@@ -16,10 +16,7 @@ android {
         versionCode = 1
         versionName = "0.1.0"
 
-        buildConfigField(
-            "String",
-            "JASMIN_API_BASE_URL",
-            "\"https://YOUR-BACKEND-URL\""
+        buildConfigField("String", "JASMIN_API_BASE_URL", "\"https://jasmin-ai-backend.onrender.com\"")
         )
     }
 
