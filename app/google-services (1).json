@@ -1,0 +1,47 @@
+{
+  "project_info": {
+    "project_number": "221289259120",
+    "project_id": "jasmin-ai",
+    "storage_bucket": "jasmin-ai.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:221289259120:android:5f8865537816ab03f9d4b5",
+        "android_client_info": {
+          "package_name": "com.jasminai.app"
+        }
+      },
+      "oauth_client": [
+        {
+          "client_id": "221289259120-eegcrtitacscgt25v8l7lodocopo39mu.apps.googleusercontent.com",
+          "client_type": 1,
+          "android_info": {
+            "package_name": "com.jasminai.app",
+            "certificate_hash": "f45a82adce7e7c372f5ce21bd49b037ef2fb25a6"
+          }
+        },
+        {
+          "client_id": "221289259120-guiukk46c6fqq90gilm0j6trh3omjrc2.apps.googleusercontent.com",
+          "client_type": 3
+        }
+      ],
+      "api_key": [
+        {
+          "current_key": "AIzaSyChI9WHVjk4tLvlGg776226_z_VKvhA0as"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": [
+            {
+              "client_id": "221289259120-guiukk46c6fqq90gilm0j6trh3omjrc2.apps.googleusercontent.com",
+              "client_type": 3
+            }
+          ]
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}
