@@ -103,13 +103,15 @@ class MainActivity : ComponentActivity() {
             ) == true
 
         setContent {
-            JasminScreen(
-                startVoiceRequest = startVoiceRequest,
-                onVoiceRequestHandled = {
-                    startVoiceRequest = false
-                }
-            )
-        }
+    JasminAuthGate {
+        JasminScreen(
+            startVoiceRequest = startVoiceRequest,
+            onVoiceRequestHandled = {
+                startVoiceRequest = false
+            }
+        )
+    }
+}
     }
 
     override fun onNewIntent(intent: Intent) {
