@@ -1,1 +1,240 @@
 
+
+package com.jasminai.app
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.compose.ui.platform.LocalContext
+import androidx.credentials.CredentialManager
+import androidx.credentials.GetCredentialRequest
+import androidx.credentials.CustomCredential
+import com.google.android.libraries.identity.googleid.GetGoogleIdOption
+import com.google.android.libraries.identity.googleid.GoogleIdTokenCredential
+import com.google.firebase.auth.FirebaseAuth
+import com.google.firebase.auth.GoogleAuthProvider
+import com.google.firebase.firestore.FirebaseFirestore
+import com.google.firebase.firestore.FieldValue
+import com.google.firebase.firestore.SetOptions
+import com.google.android.gms.tasks.Task
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlin.coroutines.resume
+import kotlin.coroutines.resumeWithException
+
+private suspend fun <T> Task<T>.awaitTask(): T =
+    suspendCancellableCoroutine { continuation ->
+        addOnCompleteListener { task ->
+            if (task.isSuccessful) {
+                continuation.resume(task.result)
+            } else {
+                continuation.resumeWithException(
+                    task.exception ?: Exception("Firebase request failed")
+                )
+            }
+        }
+    }
+
+@Composable
+fun JasminAuthGate(content: @Composable () -> Unit) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val auth = remember { FirebaseAuth.getInstance() }
+
+    var currentUser by remember { mutableStateOf(auth.currentUser) }
+    var loading by remember { mutableStateOf(false) }
+    var errorMessage by remember { mutableStateOf("") }
+
+    if (currentUser != null) {
+        content()
+    } else {
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(
+                    Brush.verticalGradient(
+                        listOf(
+                            Color(0xFF10152B),
+                            Color(0xFF241B43),
+                            Color(0xFF10152B)
+                        )
+                    )
+                ),
+            contentAlignment = Alignment.Center
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(28.dp),
+                horizontalAlignment = Alignment.CenterHorizontally
+            ) {
+                Text(
+                    text = "JASMIN AI",
+                    fontSize = 34.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = Color.White
+                )
+
+                Spacer(modifier = Modifier.height(12.dp))
+
+                Text(
+                    text = "Your Personal AI Assistant",
+                    fontSize = 15.sp,
+                    color = Color.LightGray
+                )
+
+                Spacer(modifier = Modifier.height(42.dp))
+
+                Button(
+                    onClick = {
+                        if (!loading) {
+                            scope.launch {
+                                loading = true
+                                errorMessage = ""
+
+                                try {
+                                    val credentialManager =
+                                        CredentialManager.create(context)
+
+                                    val googleIdOption =
+                                        GetGoogleIdOption.Builder()
+                                            .setFilterByAuthorizedAccounts(false)
+                                            .setServerClientId(
+                                                context.getString(
+                                                    R.string.default_web_client_id
+                                                )
+                                            )
+                                            .setAutoSelectEnabled(false)
+                                            .build()
+
+                                    val request =
+                                        GetCredentialRequest.Builder()
+                                            .addCredentialOption(googleIdOption)
+                                            .build()
+
+                                    val result =
+                                        credentialManager.getCredential(
+                                            context = context,
+                                            request = request
+                                        )
+
+                                    val credential = result.credential
+
+                                    if (
+                                        credential is CustomCredential &&
+                                        credential.type ==
+                                        GoogleIdTokenCredential.TYPE_GOOGLE_ID_TOKEN_CREDENTIAL
+                                    ) {
+                                        val googleCredential =
+                                            GoogleIdTokenCredential.createFrom(
+                                                credential.data
+                                            )
+
+                                        val firebaseCredential =
+                                            GoogleAuthProvider.getCredential(
+                                                googleCredential.idToken,
+                                                null
+                                            )
+
+                                        val authResult =
+                                            auth.signInWithCredential(
+                                                firebaseCredential
+                                            ).awaitTask()
+
+                                        val user = authResult.user
+                                            ?: throw Exception(
+                                                "Google account পাওয়া যায়নি"
+                                            )
+
+                                        FirebaseFirestore.getInstance()
+                                            .collection("users")
+                                            .document(user.uid)
+                                            .set(
+                                                mapOf(
+                                                    "displayName" to
+                                                        (user.displayName ?: ""),
+                                                    "email" to
+                                                        (user.email ?: ""),
+                                                    "photoUrl" to
+                                                        (user.photoUrl?.toString() ?: ""),
+                                                    "updatedAt" to
+                                                        FieldValue.serverTimestamp()
+                                                ),
+                                                SetOptions.merge()
+                                            ).awaitTask()
+
+                                        currentUser = user
+                                    } else {
+                                        throw Exception(
+                                            "Google account credential পাওয়া যায়নি"
+                                        )
+                                    }
+                                } catch (e: Exception) {
+                                    errorMessage =
+                                        e.localizedMessage
+                                            ?: "Google login failed"
+                                } finally {
+                                    loading = false
+                                }
+                            }
+                        }
+                    },
+                    enabled = !loading,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(56.dp),
+                    shape = RoundedCornerShape(16.dp),
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = Color.White,
+                        contentColor = Color(0xFF202124)
+                    )
+                ) {
+                    if (loading) {
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(22.dp),
+                            strokeWidth = 2.dp,
+                            color = Color(0xFF202124)
+                        )
+                        Spacer(modifier = Modifier.width(12.dp))
+                        Text("Signing in...")
+                    } else {
+                        Text(
+                            text = "Continue with Google",
+                            fontSize = 16.sp,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                    }
+                }
+
+                if (errorMessage.isNotBlank()) {
+                    Spacer(modifier = Modifier.height(20.dp))
+                    Text(
+                        text = errorMessage,
+                        color = Color(0xFFFF8A8A),
+                        textAlign = TextAlign.Center,
+                        fontSize = 13.sp
+                    )
+                }
+
+                Spacer(modifier = Modifier.height(28.dp))
+
+                Text(
+                    text = "Sign in to continue to Jasmin AI",
+                    color = Color.LightGray,
+                    fontSize = 13.sp,
+                    textAlign = TextAlign.Center
+                )
+            }
+        }
+    }
+}
