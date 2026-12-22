@@ -566,6 +566,12 @@ private fun JasminScreen(
                             status = "VOICE MODE STOPPED"
                         }
                         echo -> Log.d("JASMIN_LIVE_ASR", "Ignored probable speaker echo")
+                        speaking && !busy -> {
+                            // Jasmin's acknowledgement ("হ্যাঁ, বলো।") is also audible
+                            // to the microphone. Never treat speech captured during this
+                            // acknowledgement as a new user utterance.
+                            Log.d("JASMIN_LIVE_ASR", "Ignored speech during acknowledgement playback")
+                        }
                         speaking && busy && !bargeInDetected -> {
                             bargeInDetected = true
                             pendingBargeInText = spoken
