@@ -596,6 +596,10 @@ private fun JasminScreen(
                     if (message.equals("LISTENING...", ignoreCase = true)) {
                         listening = true
                         jasminState = JasminState.LISTENING
+                    } else if (message.startsWith("PROCESSING SPEECH") ||
+                        message.startsWith("MIC ERROR")) {
+                        listening = false
+                        jasminState = JasminState.THINKING
                     }
                 }
             },
