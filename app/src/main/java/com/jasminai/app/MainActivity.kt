@@ -536,21 +536,9 @@ private fun JasminScreen(
         val engine = BengaliLiveSpeechEngine(
             context = context,
             onPartial = { partial ->
-                scope.launch {
-                    if (speaking && busy && !bargeInDetected) {
-                        val heard = partial.lowercase(Locale.ROOT)
-                            .filter { it.isLetterOrDigit() || it.isWhitespace() }
-                            .replace(Regex("\\s+"), " ").trim()
-                        val assistant = currentAssistantSpeech.lowercase(Locale.ROOT)
-                            .filter { it.isLetterOrDigit() || it.isWhitespace() }
-                            .replace(Regex("\\s+"), " ").trim()
-                        if (heard.length >= 3 && !assistant.contains(heard)) {
-                            bargeInDetected = true
-                            playbackController.stop()
-                            status = "JASMIN STOPPED — LISTENING TO YOU"
-                        }
-                    }
-                }
+                // Partial hypotheses are unstable and often contain speaker echo.
+                // Do not interrupt TTS until Android returns a final user utterance.
+                Log.d("JASMIN_LIVE_ASR", "Partial speech hypothesis received")
             },
             onFinal = { spoken ->
                 scope.launch {
@@ -578,10 +566,14 @@ private fun JasminScreen(
                             status = "VOICE MODE STOPPED"
                         }
                         echo -> Log.d("JASMIN_LIVE_ASR", "Ignored probable speaker echo")
-                        speaking && busy -> {
+                        speaking && busy && !bargeInDetected -> {
                             bargeInDetected = true
                             pendingBargeInText = spoken
                             playbackController.stop()
+                            status = "JASMIN STOPPED — LISTENING TO YOU"
+                        }
+                        speaking && busy -> {
+                            Log.d("JASMIN_LIVE_ASR", "Ignored duplicate final while interruption is pending")
                         }
                         !busy -> {
                             bargeInDetected = false
