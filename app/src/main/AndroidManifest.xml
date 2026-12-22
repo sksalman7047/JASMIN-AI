@@ -23,6 +23,10 @@
         android:label="JASMIN AI"
         android:usesCleartextTraffic="false">
 
+        <receiver
+            android:name=".JasminVoiceActionReceiver"
+            android:exported="false" />
+
         <service
             android:name=".JasminWakeService"
             android:exported="false"
