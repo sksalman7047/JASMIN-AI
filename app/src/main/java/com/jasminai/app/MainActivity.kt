@@ -355,13 +355,13 @@ private fun JasminScreen(
 
                                 Answer the user's question using this screen text. If the text does not contain the answer, say so clearly. Do not invent screen content.
                                 """.trimIndent(),
-                                conversationHistory.toList()
+                                conversationHistory.dropLast(1)
                             )
                         }
                     }
                 }
 
-                else -> chatRequest(message, conversationHistory.toList())
+                else -> chatRequest(message, conversationHistory.dropLast(1))
             }
 
             conversationHistory.add(ChatLine(false, answer))
