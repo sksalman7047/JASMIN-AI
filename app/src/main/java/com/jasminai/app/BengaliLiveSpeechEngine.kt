@@ -37,7 +37,7 @@ class BengaliLiveSpeechEngine(
         private const val TAG = "JASMIN_LIVE_ASR"
         private const val SAMPLE_RATE = 16000
         private const val FRAME_SAMPLES = 320 // 20 ms
-        private const val SILENCE_END_FRAMES = 32 // 640 ms
+        private const val SILENCE_END_FRAMES = 20 // 400 ms
         private const val MIN_SPEECH_FRAMES = 10
         private const val MAX_SEGMENT_FRAMES = 1000 // 20 seconds
         private const val PRE_ROLL_FRAMES = 15 // 300 ms
@@ -257,6 +257,7 @@ class BengaliLiveSpeechEngine(
 
     private fun transcribe(wav: ByteArray): String {
         var connection: HttpURLConnection? = null
+        val requestStartedAt = android.os.SystemClock.elapsedRealtime()
         return try {
             val url = URL("${BuildConfig.JASMIN_API_BASE_URL.trimEnd('/')}/api/stt")
             val conn = (url.openConnection() as HttpURLConnection).apply {
@@ -288,6 +289,7 @@ class BengaliLiveSpeechEngine(
             ""
         } finally {
             connection?.disconnect()
+            Log.i(TAG, "STT request completed in ${android.os.SystemClock.elapsedRealtime() - requestStartedAt} ms")
         }
     }
 
