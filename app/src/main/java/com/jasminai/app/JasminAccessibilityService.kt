@@ -65,6 +65,25 @@ class JasminAccessibilityService : AccessibilityService() {
         }
     }
 
+
+    fun launchJasminVoice(): Boolean {
+        return try {
+            val intent = android.content.Intent(
+                this,
+                MainActivity::class.java
+            ).apply {
+                flags = android.content.Intent.FLAG_ACTIVITY_NEW_TASK or
+                    android.content.Intent.FLAG_ACTIVITY_CLEAR_TOP or
+                    android.content.Intent.FLAG_ACTIVITY_SINGLE_TOP
+                putExtra(JasminWakeService.EXTRA_START_VOICE, true)
+            }
+            startActivity(intent)
+            true
+        } catch (_: Exception) {
+            false
+        }
+    }
+
     fun readScreen(): String {
         return lastScreenText.ifBlank {
             "স্ক্রিনের কোনো তথ্য পাওয়া যায়নি।"
