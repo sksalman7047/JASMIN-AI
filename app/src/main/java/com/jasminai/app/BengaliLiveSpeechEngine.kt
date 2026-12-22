@@ -31,7 +31,8 @@ class BengaliLiveSpeechEngine(
         private const val PREFS = "jasmin_voice_diag"
         private const val STAGE_KEY = "last_stage"
         private const val ERROR_KEY = "last_error"
-        private const val RESTART_DELAY_MS = 450L
+        private const val RESTART_DELAY_MS = 500L
+        private const val NO_MATCH_RESTART_DELAY_MS = 1100L
         private const val EXTRA_ENABLE_LANGUAGE_SWITCH =
             "android.speech.extra.ENABLE_LANGUAGE_SWITCH"
         private const val EXTRA_LANGUAGE_SWITCH_ALLOWED_LANGUAGES =
@@ -115,10 +116,18 @@ class BengaliLiveSpeechEngine(
                             else -> "UNKNOWN"
                         }
                         saveStage("ANDROID_RECOGNIZER_ERROR", "code=$error ($detail)")
-                        onStatus("MIC ERROR $error: $detail — RETRYING")
-                        if (error != SpeechRecognizer.ERROR_NO_MATCH &&
-                            error != SpeechRecognizer.ERROR_SPEECH_TIMEOUT &&
-                            error != SpeechRecognizer.ERROR_RECOGNIZER_BUSY) {
+
+                        if (error == SpeechRecognizer.ERROR_NO_MATCH ||
+                            error == SpeechRecognizer.ERROR_SPEECH_TIMEOUT) {
+                            // No speech match is a normal outcome in continuous listening,
+                            // not a microphone failure. Give the recognizer a short quiet gap.
+                            onStatus("শুনছি...")
+                            scheduleRestart(NO_MATCH_RESTART_DELAY_MS)
+                            return
+                        }
+
+                        onStatus("VOICE INPUT RETRYING...")
+                        if (error != SpeechRecognizer.ERROR_RECOGNIZER_BUSY) {
                             onError("Android speech recognition error $error: $detail")
                         }
                         scheduleRestart()
@@ -176,6 +185,11 @@ class BengaliLiveSpeechEngine(
             putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 1)
             putExtra(RecognizerIntent.EXTRA_CALLING_PACKAGE, appContext.packageName)
 
+            // Allow a little more time for natural pauses before Android closes
+            // the current recognition segment and reports NO_MATCH.
+            putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS, 1800L)
+            putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, 3200L)
+
             // Android 14+ providers may automatically switch between the
             // three requested languages when their speech models are installed.
             if (Build.VERSION.SDK_INT >= 34) {
@@ -206,7 +220,7 @@ class BengaliLiveSpeechEngine(
         }
     }
 
-    private fun scheduleRestart() {
+    private fun scheduleRestart(delayMs: Long = RESTART_DELAY_MS) {
         if (!running.get() || restartPending) return
         restartPending = true
         mainHandler.postDelayed({
@@ -216,7 +230,7 @@ class BengaliLiveSpeechEngine(
                 // Calling cancel() here can emit ERROR_CLIENT and schedule a second restart.
                 startListeningInternal()
             }
-        }, RESTART_DELAY_MS)
+        }, delayMs)
     }
 
     fun setMuted(value: Boolean) {
