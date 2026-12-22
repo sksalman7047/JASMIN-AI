@@ -75,19 +75,28 @@ class BengaliLiveSpeechEngine(
                 recognizer.setRecognitionListener(object : RecognitionListener {
                     override fun onReadyForSpeech(params: Bundle?) {
                         if (running.get()) {
-                            saveStage("LISTENING_STARTED")
+                            saveStage("CALLBACK_READY_FOR_SPEECH")
                             onStatus("LISTENING...")
                         }
                     }
 
                     override fun onBeginningOfSpeech() {
+                        saveStage("CALLBACK_BEGINNING_OF_SPEECH")
                         Log.d(TAG, "Speech input detected")
+                        onStatus("HEARING YOUR VOICE...")
                     }
 
-                    override fun onRmsChanged(rmsdB: Float) {}
+                    override fun onRmsChanged(rmsdB: Float) {
+                        if (running.get() && rmsdB > -2f) {
+                            Log.d(TAG, "Microphone audio level detected: $rmsdB dB")
+                        }
+                    }
                     override fun onBufferReceived(buffer: ByteArray?) {}
                     override fun onEndOfSpeech() {
-                        if (running.get()) onStatus("PROCESSING SPEECH...")
+                        if (running.get()) {
+                            saveStage("CALLBACK_END_OF_SPEECH")
+                            onStatus("PROCESSING SPEECH...")
+                        }
                     }
 
                     override fun onError(error: Int) {
@@ -121,6 +130,7 @@ class BengaliLiveSpeechEngine(
                             ?.firstOrNull()
                             ?.trim()
                             .orEmpty()
+                        saveStage(if (text.isBlank()) "CALLBACK_RESULTS_EMPTY" else "CALLBACK_RESULTS_RECEIVED")
                         if (text.isNotBlank() && !muted.get() && running.get()) {
                             onFinal(text)
                         }
@@ -134,6 +144,7 @@ class BengaliLiveSpeechEngine(
                             ?.trim()
                             .orEmpty()
                         if (text.isNotBlank() && !muted.get() && running.get()) {
+                            saveStage("CALLBACK_PARTIAL_RESULTS")
                             onPartial(text)
                         }
                     }
