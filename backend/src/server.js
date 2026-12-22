@@ -3,6 +3,7 @@ import express from "express";
 import cors from "cors";
 import rateLimit from "express-rate-limit";
 import { GoogleGenAI } from "@google/genai";
+import { SarvamAIClient } from "sarvamai";
 
 const app = express();
 
@@ -94,66 +95,53 @@ app.post("/api/tts", async (req, res) => {
   try {
     const text = String(req.body?.text || "").trim();
 
-    const voiceId = String(
-      req.body?.voiceId ||
-      process.env.ELEVENLABS_VOICE_ID ||
-      ""
-    ).trim();
-
-    if (!process.env.ELEVENLABS_API_KEY || !voiceId) {
+    if (!process.env.SARVAM_API_KEY) {
       return res.status(503).json({
-        error: "ElevenLabs API key or Voice ID is not configured."
+        error: "Sarvam API key is not configured on the backend."
       });
     }
 
-    if (!text || text.length > 5000) {
+    if (!text || text.length > 2500) {
       return res.status(400).json({
-        error: "Text must be 1-5000 characters."
+        error: "Text must be 1-2500 characters."
       });
     }
 
-    const upstream = await fetch(
-      `https://api.elevenlabs.io/v1/text-to-speech/${encodeURIComponent(voiceId)}`,
-      {
-        method: "POST",
-        headers: {
-          "xi-api-key": process.env.ELEVENLABS_API_KEY,
-          "Content-Type": "application/json",
-          "Accept": "audio/mpeg"
-        },
-        body: JSON.stringify({
-          text,
-          model_id: "eleven_multilingual_v2",
-          voice_settings: {
-            stability: 0.55,
-            similarity_boost: 0.8,
-            style: 0.25,
-            use_speaker_boost: true
-          }
-        })
-      }
-    );
+    const sarvam = new SarvamAIClient({
+      apiSubscriptionKey: process.env.SARVAM_API_KEY
+    });
 
-    if (!upstream.ok) {
-      const detail = await upstream.text();
-      console.error("ElevenLabs error", upstream.status, detail.slice(0, 500));
+    const languageCode = /[\\u0980-\\u09FF]/.test(text)
+      ? "bn-IN"
+      : "en-IN";
 
-      return res.status(502).json({
-        error: "ElevenLabs voice request failed. Check configuration."
-      });
+    const audioResponse = await sarvam.textToSpeech.convert({
+      text,
+      languageCode,
+      model: process.env.SARVAM_TTS_MODEL || "bulbul:v3",
+      speaker: process.env.SARVAM_TTS_SPEAKER || "roopa",
+      pace: 0.95,
+      pitch: 0.1,
+      outputAudioCodec: "mp3"
+    });
+
+    const encodedAudio = audioResponse?.audios?.[0];
+    if (!encodedAudio) {
+      throw new Error("Sarvam returned no audio data.");
     }
 
     res.setHeader("Content-Type", "audio/mpeg");
     res.setHeader("Cache-Control", "no-store");
-
-    const audio = Buffer.from(await upstream.arrayBuffer());
-    res.send(audio);
-
+    res.send(Buffer.from(encodedAudio, "base64"));
   } catch (error) {
-    console.error("tts error", error?.message || error);
+    console.error("Sarvam TTS error", {
+      message: error?.message || String(error),
+      status: error?.status,
+      code: error?.code
+    });
 
-    res.status(500).json({
-      error: "Voice generation failed."
+    res.status(502).json({
+      error: "Sarvam voice generation failed. Check API key, credits, and voice settings."
     });
   }
 });
