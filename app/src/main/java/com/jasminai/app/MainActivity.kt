@@ -138,6 +138,17 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
 
+        val voiceDiag = getSharedPreferences("jasmin_voice_diag", Context.MODE_PRIVATE)
+        val previousVoiceStage = voiceDiag.getString("last_stage", null)
+        if (previousVoiceStage != null && previousVoiceStage != "LISTENING_STARTED") {
+            android.widget.Toast.makeText(
+                this,
+                "Voice engine stopped at: $previousVoiceStage",
+                android.widget.Toast.LENGTH_LONG
+            ).show()
+        }
+        voiceDiag.edit().remove("last_stage").commit()
+
         startVoiceRequest =
             intent?.getBooleanExtra(
                 JasminWakeService.EXTRA_START_VOICE,
