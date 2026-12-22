@@ -1642,100 +1642,11 @@ private fun ProfileScreen(
     onVoiceToggle: () -> Unit,
     status: String
 ) {
-    Column(
-        Modifier
-            .fillMaxSize()
-            .verticalScroll(rememberScrollState())
-            .padding(19.dp)
-    ) {
-        Text(
-            "PROFILE",
-            color = Cyan,
-            fontSize = 11.sp,
-            letterSpacing = 3.sp
-        )
-
-        Spacer(Modifier.height(18.dp))
-
-        HudPanel(Modifier.fillMaxWidth()) {
-            Column(
-                Modifier
-                    .fillMaxWidth()
-                    .padding(22.dp),
-                horizontalAlignment = Alignment.CenterHorizontally
-            ) {
-                Box(
-                    Modifier
-                        .size(82.dp)
-                        .background(Color(0xFF103B61), CircleShape)
-                        .border(2.dp, Cyan, CircleShape),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Text("✿", color = Cyan, fontSize = 45.sp)
-                }
-
-                Spacer(Modifier.height(12.dp))
-
-                Text(
-                    "SALMAN",
-                    color = Color.White,
-                    fontSize = 20.sp,
-                    fontWeight = FontWeight.Bold,
-                    letterSpacing = 2.sp
-                )
-
-                Text(
-                    "JASMIN AI CREATOR",
-                    color = Muted,
-                    fontSize = 10.sp
-                )
-            }
-        }
-
-        Spacer(Modifier.height(15.dp))
-
-        HudPanel(Modifier.fillMaxWidth()) {
-            Row(
-                Modifier
-                    .fillMaxWidth()
-                    .clickable(onClick = onVoiceToggle)
-                    .padding(17.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Column(Modifier.weight(1f)) {
-                    Text(
-                        "VOICE REPLIES",
-                        color = Color.White,
-                        fontSize = 14.sp
-                    )
-                    Text(
-                        "Let Jasmin speak her answers",
-                        color = Muted,
-                        fontSize = 11.sp
-                    )
-                }
-
-                Switch(
-                    checked = voiceEnabled,
-                    onCheckedChange = { onVoiceToggle() }
-                )
-            }
-        }
-
-        Spacer(Modifier.height(12.dp))
-
-        HudPanel(Modifier.fillMaxWidth()) {
-            Column(Modifier.padding(17.dp)) {
-                Text(
-                    "SYSTEM STATUS",
-                    color = Cyan,
-                    fontSize = 10.sp
-                )
-                Spacer(Modifier.height(6.dp))
-                Text(status, color = Color.White, fontSize = 13.sp)
-            }
-        }
-    }
+    ProfileMemoryScreen(
+        voiceEnabled = voiceEnabled,
+        onVoiceToggle = onVoiceToggle,
+        status = status
+    )
 }
 
 @Composable
