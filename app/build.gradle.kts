@@ -55,6 +55,7 @@ dependencies {
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.9.0")
 
     implementation("com.microsoft.onnxruntime:onnxruntime-android:1.23.2")
+    implementation("com.github.k2-fsa.sherpa-onnx:sherpa-onnx:v1.13.5")
     implementation("com.github.sksalman7047:openwakeword-android:main-SNAPSHOT")
 
     // Firebase
