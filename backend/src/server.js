@@ -31,6 +31,61 @@ app.get("/health", (_req, res) => {
   });
 });
 
+app.post("/api/stt", express.raw({
+  type: "application/octet-stream",
+  limit: "8mb"
+}), async (req, res) => {
+  try {
+    if (!process.env.SARVAM_API_KEY) {
+      return res.status(503).json({ error: "Sarvam API key is not configured on the backend." });
+    }
+
+    if (!Buffer.isBuffer(req.body) || req.body.length < 44) {
+      return res.status(400).json({ error: "A WAV audio body is required." });
+    }
+
+    const audio = new Blob([req.body], { type: "audio/wav" });
+    const form = new FormData();
+    form.append("file", audio, "jasmin-input.wav");
+    form.append("model", "saaras:v4");
+    form.append("mode", "transcribe");
+    form.append("language_code", "unknown");
+
+    const startedAt = Date.now();
+    const response = await fetch("https://api.sarvam.ai/speech-to-text", {
+      method: "POST",
+      headers: { "api-subscription-key": process.env.SARVAM_API_KEY },
+      body: form
+    });
+
+    const payload = await response.json().catch(() => ({}));
+    if (!response.ok) {
+      console.error("Sarvam STT error", {
+        status: response.status,
+        message: payload?.error?.message || payload?.message || "Unknown STT error"
+      });
+      return res.status(502).json({ error: "Speech recognition provider request failed." });
+    }
+
+    const transcript = String(payload?.transcript || "").trim();
+    console.log("stt timing", {
+      sarvamMs: Date.now() - startedAt,
+      language: payload?.language_code || "unknown",
+      transcriptLength: transcript.length
+    });
+    res.json({
+      transcript,
+      language_code: payload?.language_code || null
+    });
+  } catch (error) {
+    console.error("STT request error", {
+      message: error?.message || String(error),
+      status: error?.status
+    });
+    res.status(500).json({ error: "Speech recognition failed on the backend." });
+  }
+});
+
 app.post("/api/chat", async (req, res) => {
   const requestStartedAt = Date.now();
   try {
