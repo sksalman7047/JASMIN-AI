@@ -165,6 +165,8 @@ internal fun ProfileMemoryScreen(
     var confirmBackupPassword by remember { mutableStateOf("") }
     var showPassword by remember { mutableStateOf(false) }
     var memoryText by remember { mutableStateOf("") }
+    var memorySaving by remember { mutableStateOf(false) }
+    var memoryMessage by remember { mutableStateOf("") }
     var profilePhoto by remember { mutableStateOf(user?.photoUrl?.toString().orEmpty()) }
     var busy by remember { mutableStateOf(false) }
     var message by remember { mutableStateOf("Saved to your account") }
@@ -206,11 +208,11 @@ internal fun ProfileMemoryScreen(
             message = "Sign in with Google before saving."
             return
         }
-        if (apiKey.isNotBlank() && backupPassword.length < 8) {
+        if (apiKey.isNotBlank() && backupPassword.isNotBlank() && backupPassword.length < 8) {
             message = "Backup Password must be at least 8 characters."
             return
         }
-        if (apiKey.isNotBlank() && backupPassword != confirmBackupPassword) {
+        if (apiKey.isNotBlank() && backupPassword.isNotBlank() && backupPassword != confirmBackupPassword) {
             message = "Backup Passwords do not match."
             return
         }
@@ -238,7 +240,7 @@ internal fun ProfileMemoryScreen(
         doc.set(profile, SetOptions.merge())
             .addOnSuccessListener {
                 onMemorySaved(memoryText)
-                if (apiKey.isBlank()) {
+                if (apiKey.isBlank() || backupPassword.isBlank()) {
                     busy = false
                     message = "Profile and memory saved to your account."
                 } else {
@@ -266,6 +268,37 @@ internal fun ProfileMemoryScreen(
             .addOnFailureListener { error ->
                 busy = false
                 message = "Account save failed: ${error.message}"
+            }
+    }
+
+    fun saveMemoryOnly() {
+        if (uid.isBlank()) {
+            memoryMessage = "Sign in with Google before saving memory."
+            return
+        }
+        if (memorySaving) return
+        val doc = userDoc ?: run {
+            memoryMessage = "Google account is not available."
+            return
+        }
+        memorySaving = true
+        memoryMessage = "Saving memory..."
+        doc.set(
+            mapOf(
+                "memoryText" to memoryText.trim(),
+                "updatedAt" to FieldValue.serverTimestamp()
+            ),
+            SetOptions.merge()
+        )
+            .addOnSuccessListener {
+                memorySaving = false
+                memoryText = memoryText.trim()
+                onMemorySaved(memoryText)
+                memoryMessage = "Memory saved to your Google account."
+            }
+            .addOnFailureListener { error ->
+                memorySaving = false
+                memoryMessage = "Memory save failed: ${error.message ?: "Unknown error"}"
             }
     }
 
@@ -424,7 +457,21 @@ internal fun ProfileMemoryScreen(
                     minLines = 4,
                     placeholder = { Text("Add facts you want Jasmin to remember...") }
                 )
-                Text("Memory is saved to your Google account when you tap Save.", color = ProfileMuted, fontSize = 11.sp)
+                Text("Save this memory separately. API backup password is not required.", color = ProfileMuted, fontSize = 11.sp)
+                Button(
+                    onClick = { saveMemoryOnly() },
+                    enabled = !memorySaving,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text(if (memorySaving) "Saving..." else "Save Memory")
+                }
+                if (memoryMessage.isNotBlank()) {
+                    Text(
+                        memoryMessage,
+                        color = if (memoryMessage.contains("failed", ignoreCase = true)) Color(0xFFFF8585) else ProfileCyan,
+                        fontSize = 12.sp
+                    )
+                }
             }
         }
 
