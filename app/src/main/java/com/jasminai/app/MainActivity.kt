@@ -48,6 +48,8 @@ import androidx.credentials.CustomCredential
 import androidx.credentials.GetCredentialRequest
 import com.google.android.libraries.identity.googleid.GetGoogleIdOption
 import com.google.android.libraries.identity.googleid.GoogleIdTokenCredential
+import com.google.android.gms.auth.api.signin.GoogleSignIn
+import com.google.android.gms.auth.api.signin.GoogleSignInOptions
 import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.auth.GoogleAuthProvider
 import com.google.firebase.firestore.FirebaseFirestore
@@ -1768,6 +1770,52 @@ private fun JasminAuthGate(
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
 
+    val legacyGoogleLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.StartActivityForResult()
+    ) { activityResult ->
+        if (activityResult.resultCode == android.app.Activity.RESULT_OK) {
+            scope.launch {
+                loading = true
+                errorMessage = ""
+                try {
+                    val account = GoogleSignIn.getSignedInAccountFromIntent(
+                        activityResult.data
+                    ).awaitTask()
+                    val idToken = account.idToken
+                        ?: error("Google did not return an ID token.")
+                    val credential = GoogleAuthProvider.getCredential(idToken, null)
+                    val authResult = FirebaseAuth.getInstance()
+                        .signInWithCredential(credential)
+                        .awaitTask()
+                    val signedInUser = authResult.user
+                        ?: error("Account login failed.")
+                    FirebaseFirestore.getInstance()
+                        .collection("users")
+                        .document(signedInUser.uid)
+                        .set(
+                            mapOf(
+                                "uid" to signedInUser.uid,
+                                "displayName" to (signedInUser.displayName ?: ""),
+                                "email" to (signedInUser.email ?: ""),
+                                "photoUrl" to (signedInUser.photoUrl?.toString() ?: ""),
+                                "updatedAt" to FieldValue.serverTimestamp()
+                            ),
+                            SetOptions.merge()
+                        )
+                        .awaitTask()
+                    currentUser = signedInUser
+                } catch (e: Exception) {
+                    errorMessage = e.message ?: "Google login failed."
+                } finally {
+                    loading = false
+                }
+            }
+        } else {
+            loading = false
+            errorMessage = "Google sign-in was cancelled."
+        }
+    }
+
     var currentUser by remember {
         mutableStateOf(FirebaseAuth.getInstance().currentUser)
     }
@@ -1863,11 +1911,27 @@ private fun JasminAuthGate(
                                         .addCredentialOption(googleOption)
                                         .build()
 
-                                val result =
+                                val result = try {
                                     credentialManager.getCredential(
                                         context = context,
                                         request = request
                                     )
+                                } catch (credentialError: Exception) {
+                                    val signInOptions = GoogleSignInOptions.Builder(
+                                        GoogleSignInOptions.DEFAULT_SIGN_IN
+                                    )
+                                        .requestIdToken(
+                                            context.getString(R.string.default_web_client_id)
+                                        )
+                                        .requestEmail()
+                                        .build()
+                                    val signInClient = GoogleSignIn.getClient(
+                                        context,
+                                        signInOptions
+                                    )
+                                    legacyGoogleLauncher.launch(signInClient.signInIntent)
+                                    return@launch
+                                }
 
                                 val credential = result.credential
 
