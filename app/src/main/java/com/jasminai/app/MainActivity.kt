@@ -808,7 +808,8 @@ private fun JasminScreen(
                     "Profile" -> ProfileScreen(
                         voiceEnabled = voiceEnabled,
                         onVoiceToggle = { voiceEnabled = !voiceEnabled },
-                        status = status
+                        status = status,
+                        onMemorySaved = { savedMemory = it }
                     )
                 }
             }
@@ -1658,12 +1659,14 @@ private fun ExploreScreen(onChoose: (String) -> Unit) {
 private fun ProfileScreen(
     voiceEnabled: Boolean,
     onVoiceToggle: () -> Unit,
-    status: String
+    status: String,
+    onMemorySaved: (String) -> Unit
 ) {
     ProfileMemoryScreen(
         voiceEnabled = voiceEnabled,
         onVoiceToggle = onVoiceToggle,
-        status = status
+        status = status,
+        onMemorySaved = onMemorySaved
     )
 }
 
