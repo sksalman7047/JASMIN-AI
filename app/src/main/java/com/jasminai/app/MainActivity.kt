@@ -696,6 +696,7 @@ private fun JasminScreen(
                         voiceEnabled = voiceEnabled,
                         wakeListening = wakeListening,
                         onWakeToggle = { toggleWakeListening() },
+                        onMic = { startListening() },
                         onVoiceToggle = { voiceEnabled = !voiceEnabled },
                         onChat = { selectedTab = "Chat" },
                         onQuickAction = { prompt ->
@@ -832,6 +833,7 @@ private fun HomeScreen(
     voiceEnabled: Boolean,
     wakeListening: Boolean,
     onWakeToggle: () -> Unit,
+    onMic: () -> Unit,
     onVoiceToggle: () -> Unit,
     onChat: () -> Unit,
     onQuickAction: (String) -> Unit
@@ -897,7 +899,31 @@ private fun HomeScreen(
             modifier = Modifier.fillMaxWidth()
         )
 
-        Spacer(Modifier.height(13.dp))
+        Spacer(Modifier.height(14.dp))
+
+        Button(
+            onClick = onMic,
+            enabled = state != JasminState.THINKING && state != JasminState.SPEAKING,
+            modifier = Modifier
+                .align(Alignment.CenterHorizontally)
+                .width(190.dp)
+                .height(48.dp),
+            shape = RoundedCornerShape(24.dp),
+            colors = ButtonDefaults.buttonColors(
+                containerColor = Color(0xFF087EBA),
+                disabledContainerColor = Color(0xFF17435E)
+            )
+        ) {
+            Text(
+                if (state == JasminState.LISTENING) "LISTENING..." else "✦  TAP TO TALK",
+                color = Color.White,
+                fontSize = 12.sp,
+                fontWeight = FontWeight.Bold,
+                letterSpacing = 1.2.sp
+            )
+        }
+
+        Spacer(Modifier.height(16.dp))
 
         HudPanel(Modifier.fillMaxWidth()) {
             Row(
