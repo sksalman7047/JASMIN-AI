@@ -1774,141 +1774,103 @@ private suspend fun chatRequest(message: String): String =
         }
     }
 
-// GOOGLE TEXT TO SPEECH
+// SARVAM TEXT TO SPEECH
 
 private suspend fun speakRequest(
     context: Context,
     text: String
-): String? = withContext(Dispatchers.Main) {
+): String? {
+    val audioFile = try {
+        withContext(Dispatchers.IO) {
+            var connection: HttpURLConnection? = null
+            try {
+                val url = URL(
+                    "${BuildConfig.JASMIN_API_BASE_URL.trimEnd('/')}/api/tts"
+                )
+                val conn = url.openConnection() as HttpURLConnection
+                connection = conn
+                conn.requestMethod = "POST"
+                conn.connectTimeout = 20000
+                conn.readTimeout = 60000
+                conn.doOutput = true
+                conn.setRequestProperty("Content-Type", "application/json")
 
-    val initResult = CompletableDeferred<Int>()
+                val payload = org.json.JSONObject()
+                    .put("text", text)
+                    .toString()
+                    .toByteArray(Charsets.UTF_8)
 
-    val engine = TextToSpeech(
-        context.applicationContext,
-        { result ->
-            if (!initResult.isCompleted) {
-                initResult.complete(result)
-            }
-        },
-        "com.google.android.tts"
-    )
+                conn.outputStream.use { it.write(payload) }
 
-    try {
-        val initStatus = withTimeout(15000) {
-            initResult.await()
-        }
-
-        if (initStatus != TextToSpeech.SUCCESS) {
-            return@withContext "Google Text-to-Speech initialization failed."
-        }
-
-        val bengaliText = text.any {
-            it in '\u0980'..'\u09FF'
-        }
-
-        val hindiText = text.any {
-            it in '\u0900'..'\u097F'
-        }
-
-        val preferredLocales = when {
-            bengaliText -> listOf(
-                Locale("bn", "IN"),
-                Locale("en", "IN"),
-                Locale.US
-            )
-
-            hindiText -> listOf(
-                Locale("hi", "IN"),
-                Locale("en", "IN"),
-                Locale.US
-            )
-
-            else -> listOf(
-                Locale("en", "IN"),
-                Locale.US,
-                Locale("bn", "IN")
-            )
-        }
-
-        val selectedLocale = preferredLocales.firstOrNull {
-            engine.isLanguageAvailable(it) >= TextToSpeech.LANG_AVAILABLE
-        } ?: return@withContext "No supported voice language found. Install Google Speech Services voice data."
-
-        val languageResult = engine.setLanguage(selectedLocale)
-
-        if (
-            languageResult == TextToSpeech.LANG_MISSING_DATA ||
-            languageResult == TextToSpeech.LANG_NOT_SUPPORTED
-        ) {
-            return@withContext "Selected voice language is not installed."
-        }
-
-        // Prefer a female-labelled Google voice for the selected language when available.
-        val languageVoices = engine.voices.orEmpty().filter {
-            it.locale.language == selectedLocale.language
-        }
-        val femaleVoice = languageVoices
-            .filter {
-                val voiceName = it.name.lowercase()
-                voiceName.contains("female") ||
-                    voiceName.contains("woman") ||
-                    voiceName.contains("fem")
-            }
-            .maxByOrNull { it.quality }
-
-        val selectedVoice = femaleVoice
-            ?: languageVoices.maxByOrNull { it.quality }
-
-        if (selectedVoice != null) {
-            engine.voice = selectedVoice
-        }
-
-        engine.setSpeechRate(0.88f)
-        engine.setPitch(1.08f)
-
-        val speechResult = CompletableDeferred<String?>()
-        val utteranceId = UUID.randomUUID().toString()
-
-        engine.setOnUtteranceProgressListener(
-            object : UtteranceProgressListener() {
-                override fun onStart(utteranceId: String?) {}
-
-                override fun onDone(utteranceId: String?) {
-                    if (!speechResult.isCompleted) {
-                        speechResult.complete(null)
-                    }
+                val statusCode = conn.responseCode
+                if (statusCode !in 200..299) {
+                    val detail = conn.errorStream
+                        ?.bufferedReader()
+                        ?.use { it.readText() }
+                        .orEmpty()
+                    throw IllegalStateException(
+                        "Sarvam voice request failed ($statusCode): $detail"
+                    )
                 }
 
-                override fun onError(utteranceId: String?) {
-                    if (!speechResult.isCompleted) {
-                        speechResult.complete(
-                            "Google Text-to-Speech playback failed."
-                        )
-                    }
+                val audioBytes = conn.inputStream.use { it.readBytes() }
+                if (audioBytes.isEmpty()) {
+                    throw IllegalStateException("Sarvam returned empty audio.")
                 }
+
+                java.io.File(
+                    context.cacheDir,
+                    "jasmin-sarvam-${UUID.randomUUID()}.mp3"
+                ).apply {
+                    writeBytes(audioBytes)
+                }
+            } finally {
+                connection?.disconnect()
             }
-        )
-
-        val speakStatus = engine.speak(
-            text,
-            TextToSpeech.QUEUE_FLUSH,
-            Bundle(),
-            utteranceId
-        )
-
-        if (speakStatus == TextToSpeech.ERROR) {
-            return@withContext "Google Text-to-Speech could not start."
         }
-
-        withTimeout(120000) {
-            speechResult.await()
-        }
-
     } catch (e: Exception) {
-        "Voice error: ${e.message ?: "Text-to-Speech failed"}"
-    } finally {
-        engine.stop()
-        engine.shutdown()
+        return "Sarvam voice error: ${e.message ?: "Audio request failed"}"
+    }
+
+    return withContext(Dispatchers.Main) {
+        val player = android.media.MediaPlayer()
+        val playbackResult = CompletableDeferred<String?>()
+
+        try {
+            player.setDataSource(audioFile.absolutePath)
+            player.setOnPreparedListener { mediaPlayer ->
+                mediaPlayer.start()
+            }
+            player.setOnCompletionListener { mediaPlayer ->
+                mediaPlayer.release()
+                audioFile.delete()
+                if (!playbackResult.isCompleted) {
+                    playbackResult.complete(null)
+                }
+            }
+            player.setOnErrorListener { mediaPlayer, what, extra ->
+                mediaPlayer.release()
+                audioFile.delete()
+                if (!playbackResult.isCompleted) {
+                    playbackResult.complete(
+                        "Sarvam audio playback failed ($what/$extra)."
+                    )
+                }
+                true
+            }
+            player.prepareAsync()
+
+            withTimeout(120000) {
+                playbackResult.await()
+            }
+        } catch (e: Exception) {
+            try {
+                player.release()
+            } catch (_: Exception) {
+            }
+            audioFile.delete()
+            "Sarvam playback error: ${e.message ?: "Could not play audio"}"
+        }
     }
 }
 
