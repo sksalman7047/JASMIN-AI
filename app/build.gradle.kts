@@ -26,6 +26,12 @@ android {
         )
     }
 
+    packaging {
+        jniLibs {
+            pickFirsts += "**/libonnxruntime.so"
+        }
+    }
+
     buildFeatures {
         compose = true
         buildConfig = true
