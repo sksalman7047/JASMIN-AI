@@ -163,6 +163,7 @@ private fun JasminScreen(
     var voiceEnabled by remember { mutableStateOf(true) }
     var speaking by remember { mutableStateOf(false) }
     var listening by remember { mutableStateOf(false) }
+    var continuousVoiceMode by remember { mutableStateOf(false) }
     var wakeListening by remember { mutableStateOf(false) }
     var status by remember { mutableStateOf("SYSTEM READY") }
     var voiceError by remember { mutableStateOf("") }
@@ -381,6 +382,37 @@ private fun JasminScreen(
             }
 
             busy = false
+
+            if (continuousVoiceMode && recognizer != null) {
+                delay(700)
+                if (continuousVoiceMode && !busy) {
+                    val listenIntent = Intent(
+                        RecognizerIntent.ACTION_RECOGNIZE_SPEECH
+                    ).apply {
+                        putExtra(
+                            RecognizerIntent.EXTRA_LANGUAGE_MODEL,
+                            RecognizerIntent.LANGUAGE_MODEL_FREE_FORM
+                        )
+                        putExtra(RecognizerIntent.EXTRA_LANGUAGE, "bn-IN")
+                        putExtra(RecognizerIntent.EXTRA_LANGUAGE_PREFERENCE, "bn-IN")
+                        putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
+                        putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 1)
+                        putExtra(RecognizerIntent.EXTRA_PROMPT, "Speak to Jasmin")
+                    }
+
+                    try {
+                        recognizer.startListening(listenIntent)
+                        listening = true
+                        jasminState = JasminState.LISTENING
+                        status = "LISTENING..."
+                        speechRecognizerError = ""
+                    } catch (e: Exception) {
+                        listening = false
+                        jasminState = JasminState.ERROR
+                        speechRecognizerError = "Microphone error: ${e.message}"
+                    }
+                }
+            }
         }
     }
 
@@ -515,6 +547,7 @@ private fun JasminScreen(
 
     fun startListening() {
         if (busy || listening) return
+        continuousVoiceMode = true
 
         if (recognizer == null) {
             speechRecognizerError =
@@ -603,6 +636,7 @@ private fun JasminScreen(
                         onSend = { sendMessage(input) },
                         onMic = { startListening() },
                         onStopMic = {
+                            continuousVoiceMode = false
                             recognizer?.stopListening()
                             listening = false
                             status = "READY TO ASSIST"
