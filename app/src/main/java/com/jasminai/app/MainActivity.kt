@@ -1783,11 +1783,15 @@ private suspend fun speakRequest(
 
     val initResult = CompletableDeferred<Int>()
 
-    val engine = TextToSpeech(context.applicationContext) { result ->
-        if (!initResult.isCompleted) {
-            initResult.complete(result)
-        }
-    }
+    val engine = TextToSpeech(
+        context.applicationContext,
+        { result ->
+            if (!initResult.isCompleted) {
+                initResult.complete(result)
+            }
+        },
+        "com.google.android.tts"
+    )
 
     try {
         val initStatus = withTimeout(15000) {
@@ -1839,8 +1843,28 @@ private suspend fun speakRequest(
             return@withContext "Selected voice language is not installed."
         }
 
-        engine.setSpeechRate(0.95f)
-        engine.setPitch(1.05f)
+        // Prefer a female-labelled Google voice for the selected language when available.
+        val languageVoices = engine.voices.orEmpty().filter {
+            it.locale.language == selectedLocale.language
+        }
+        val femaleVoice = languageVoices
+            .filter {
+                val voiceName = it.name.lowercase()
+                voiceName.contains("female") ||
+                    voiceName.contains("woman") ||
+                    voiceName.contains("fem")
+            }
+            .maxByOrNull { it.quality }
+
+        val selectedVoice = femaleVoice
+            ?: languageVoices.maxByOrNull { it.quality }
+
+        if (selectedVoice != null) {
+            engine.voice = selectedVoice
+        }
+
+        engine.setSpeechRate(0.88f)
+        engine.setPitch(1.08f)
 
         val speechResult = CompletableDeferred<String?>()
         val utteranceId = UUID.randomUUID().toString()
