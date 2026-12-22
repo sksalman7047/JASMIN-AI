@@ -208,6 +208,13 @@ private fun JasminScreen(
     var currentAssistantSpeech by remember { mutableStateOf("") }
 
     LaunchedEffect(Unit) {
+        val diagnostics = context.getSharedPreferences("jasmin_voice_diag", Context.MODE_PRIVATE)
+        val previousStage = diagnostics.getString("last_stage", null)
+        if (previousStage != null && previousStage != "LISTENING_STARTED") {
+            speechRecognizerError = "আগেরবার Voice Engine বন্ধ হয়েছে: " + previousStage
+            status = "VOICE ENGINE STOPPED"
+        }
+        diagnostics.edit().remove("last_stage").apply()
         val signedInUser = FirebaseAuth.getInstance().currentUser
         if (signedInUser != null) {
             try {
