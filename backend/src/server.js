@@ -106,7 +106,7 @@ app.post("/api/chat", async (req, res) => {
     }
 
     const history = Array.isArray(req.body?.history)
-      ? req.body.history.slice(-20)
+      ? req.body.history.slice(-10)
       : [];
 
     const conversation = history
@@ -131,6 +131,10 @@ app.post("/api/chat", async (req, res) => {
       model: process.env.GEMINI_MODEL || "gemini-3.5-flash-lite",
       contents: conversation,
       config: {
+        maxOutputTokens: 128,
+        thinkingConfig: {
+          thinkingLevel: "MINIMAL"
+        },
         systemInstruction: `
 You are Jasmin AI, a helpful multilingual AI assistant.
 
@@ -146,7 +150,7 @@ YOUR IDENTITY:
 LANGUAGE:
 - Reply in the language used by the user.
 - Support Bengali, Hindi, and English.
-- Be friendly, natural, clear, and concise.
+- Be friendly, natural, clear, and concise. Keep ordinary voice replies to 1-3 short sentences unless detail is necessary.
 - Do not invent personal memories or facts.
         `
       }
