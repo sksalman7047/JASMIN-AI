@@ -619,12 +619,23 @@ private fun JasminScreen(
                 jasminState = JasminState.LISTENING
                 status = "LISTENING..."
             } catch (e: Exception) {
-                Log.e("JASMIN_LIVE_ASR", "Bengali voice engine startup failed", e)
+                val detail = e.message?.takeIf { it.isNotBlank() } ?: e.javaClass.simpleName
+                Log.e("JASMIN_LIVE_ASR", "Voice engine startup failed: $detail", e)
+                context.getSharedPreferences("jasmin_voice_diag", Context.MODE_PRIVATE)
+                    .edit()
+                    .putString("last_stage", "START_EXCEPTION")
+                    .putString("last_error", detail.take(500))
+                    .commit()
                 liveSpeechEngine = null
                 listening = false
                 jasminState = JasminState.ERROR
-                speechRecognizerError = "বাংলা ভয়েস ইঞ্জিন চালু হয়নি: ${e.message ?: e.javaClass.simpleName}"
+                speechRecognizerError = "VOICE START FAILED: $detail"
                 status = "VOICE ENGINE ERROR"
+                android.widget.Toast.makeText(
+                    context,
+                    "JASMIN VOICE ERROR: $detail",
+                    android.widget.Toast.LENGTH_LONG
+                ).show()
                 JasminVoiceNotification.cancel(context)
                 engine.stop()
             }
