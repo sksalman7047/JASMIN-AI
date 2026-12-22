@@ -45,6 +45,7 @@ import java.net.HttpURLConnection
 import java.net.URL
 import java.util.Locale
 import java.util.UUID
+import java.util.concurrent.atomic.AtomicBoolean
 import androidx.credentials.CredentialManager
 import androidx.credentials.CustomCredential
 import androidx.credentials.GetCredentialRequest
@@ -69,6 +70,25 @@ private data class ChatLine(
 private enum class JasminState {
     IDLE, LISTENING, THINKING, SPEAKING, ERROR
 }
+
+private class JasminPlaybackController {
+    @Volatile var player: android.media.MediaPlayer? = null
+    @Volatile var interruptPlayback: (() -> Unit)? = null
+
+    fun stop() {
+        interruptPlayback?.invoke()
+    }
+}
+
+private fun jasminRecognitionIntent(): Intent =
+    Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
+        putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
+        putExtra(RecognizerIntent.EXTRA_LANGUAGE, "bn-IN")
+        putExtra(RecognizerIntent.EXTRA_LANGUAGE_PREFERENCE, "bn-IN")
+        putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
+        putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 1)
+        putExtra(RecognizerIntent.EXTRA_PROMPT, "Speak to Jasmin")
+    }
 
 private val Cyan = Color(0xFF42E8FF)
 private val Blue = Color(0xFF168DFF)
@@ -177,6 +197,9 @@ private fun JasminScreen(
     var partialSpeech by remember { mutableStateOf("") }
     var speechRecognizerError by remember { mutableStateOf("") }
     var jasminState by remember { mutableStateOf(JasminState.IDLE) }
+    val playbackController = remember { JasminPlaybackController() }
+    var bargeInDetected by remember { mutableStateOf(false) }
+    var pendingBargeInText by remember { mutableStateOf("") }
 
     LaunchedEffect(Unit) {
         val signedInUser = FirebaseAuth.getInstance().currentUser
@@ -286,7 +309,7 @@ private fun JasminScreen(
         val requestStartedAt = SystemClock.elapsedRealtime()
         Log.i("JASMIN_TIMING", "sendMessage started")
         val message = rawMessage.trim()
-        if (message.isEmpty() || busy) return
+        if (message.isEmpty() || (busy && !bargeInDetected)) return
 
         if (!voiceOnlyMode) lines.add(ChatLine(true, message))
         conversationHistory.add(ChatLine(true, message))
@@ -398,13 +421,27 @@ private fun JasminScreen(
 
                 val ttsStartedAt = SystemClock.elapsedRealtime()
                 Log.i("JASMIN_TIMING", "TTS request started")
-                val error = speakRequest(context, answer)
+
+                // Keep recognition active during playback so the user's voice can interrupt Jasmin.
+                if (continuousVoiceMode && recognizer != null) {
+                    try {
+                        recognizer.cancel()
+                        delay(180)
+                        recognizer.startListening(jasminRecognitionIntent())
+                        listening = true
+                    } catch (e: Exception) {
+                        listening = false
+                        Log.w("JASMIN_VOICE", "Could not keep microphone active during speech", e)
+                    }
+                }
+
+                val error = speakRequest(context, answer, playbackController)
                 Log.i("JASMIN_TIMING", "TTS playback finished after ${SystemClock.elapsedRealtime() - ttsStartedAt}ms")
 
                 speaking = false
-                if (error == null) {
-                    status = "VOICE COMPLETED"
-                    jasminState = JasminState.IDLE
+                if (error == null || error == "__INTERRUPTED__") {
+                    status = if (error == "__INTERRUPTED__") "VOICE INTERRUPTED" else "VOICE COMPLETED"
+                    jasminState = if (listening) JasminState.LISTENING else JasminState.IDLE
                     voiceError = ""
                 } else {
                     status = "VOICE ERROR"
@@ -418,7 +455,17 @@ private fun JasminScreen(
 
             busy = false
 
-            if (continuousVoiceMode && recognizer != null) {
+            val interruptedText = pendingBargeInText.trim()
+            if (interruptedText.isNotEmpty()) {
+                pendingBargeInText = ""
+                bargeInDetected = false
+                scope.launch {
+                    speakRequest(context, "হ্যাঁ, বলো।", playbackController)
+                    latestSend.value(interruptedText)
+                }
+            }
+
+            if (continuousVoiceMode && recognizer != null && !listening && pendingBargeInText.isEmpty()) {
                 delay(700)
                 if (continuousVoiceMode && !busy) {
                     val listenIntent = Intent(
@@ -549,7 +596,14 @@ private fun JasminScreen(
                 }
 
                 override fun onBeginningOfSpeech() {
-                    status = "HEARING YOUR VOICE"
+                    if (speaking && busy) {
+                        bargeInDetected = true
+                        playbackController.stop()
+                        status = "JASMIN STOPPED — LISTENING TO YOU"
+                        Log.i("JASMIN_VOICE", "Barge-in detected; stopping current speech")
+                    } else {
+                        status = "HEARING YOUR VOICE"
+                    }
                 }
 
                 override fun onRmsChanged(rmsdB: Float) {}
@@ -635,6 +689,16 @@ private fun JasminScreen(
                             jasminState = JasminState.IDLE
                             status = "VOICE MODE STOPPED"
                             speechRecognizerError = ""
+                        } else if (bargeInDetected) {
+                            if (busy) {
+                                pendingBargeInText = spoken
+                            } else {
+                                bargeInDetected = false
+                                scope.launch {
+                                    speakRequest(context, "হ্যাঁ, বলো।", playbackController)
+                                    latestSend.value(spoken)
+                                }
+                            }
                         } else {
                             jasminState = JasminState.THINKING
                             status = "VOICE RECEIVED"
@@ -1827,7 +1891,8 @@ private suspend fun chatRequest(
 
 private suspend fun speakRequest(
     context: Context,
-    text: String
+    text: String,
+    playbackController: JasminPlaybackController? = null
 ): String? {
     val audioFile = try {
         withContext(Dispatchers.IO) {
@@ -1885,28 +1950,37 @@ private suspend fun speakRequest(
     return withContext(Dispatchers.Main) {
         val player = android.media.MediaPlayer()
         val playbackResult = CompletableDeferred<String?>()
+        val finished = AtomicBoolean(false)
+
+        fun finish(result: String?) {
+            if (!finished.compareAndSet(false, true)) return
+            if (playbackController?.player === player) playbackController.player = null
+            playbackController?.interruptPlayback = null
+            try {
+                player.release()
+            } catch (_: Exception) {
+            }
+            audioFile.delete()
+            if (!playbackResult.isCompleted) playbackResult.complete(result)
+        }
 
         try {
+            playbackController?.player = player
+            playbackController?.interruptPlayback = {
+                Log.i("JASMIN_VOICE", "Playback interrupted by user speech")
+                finish("__INTERRUPTED__")
+            }
+
             player.setDataSource(audioFile.absolutePath)
             player.setOnPreparedListener { mediaPlayer ->
                 Log.i("JASMIN_TIMING", "MediaPlayer prepared; audio playback starts")
                 mediaPlayer.start()
             }
-            player.setOnCompletionListener { mediaPlayer ->
-                mediaPlayer.release()
-                audioFile.delete()
-                if (!playbackResult.isCompleted) {
-                    playbackResult.complete(null)
-                }
+            player.setOnCompletionListener {
+                finish(null)
             }
-            player.setOnErrorListener { mediaPlayer, what, extra ->
-                mediaPlayer.release()
-                audioFile.delete()
-                if (!playbackResult.isCompleted) {
-                    playbackResult.complete(
-                        "Sarvam audio playback failed ($what/$extra)."
-                    )
-                }
+            player.setOnErrorListener { _, what, extra ->
+                finish("Sarvam audio playback failed ($what/$extra).")
                 true
             }
             player.prepareAsync()
@@ -1915,12 +1989,8 @@ private suspend fun speakRequest(
                 playbackResult.await()
             }
         } catch (e: Exception) {
-            try {
-                player.release()
-            } catch (_: Exception) {
-            }
-            audioFile.delete()
-            "Sarvam playback error: ${e.message ?: "Could not play audio"}"
+            finish("Sarvam playback error: ${e.message ?: "Could not play audio"}")
+            if (playbackResult.isCompleted) playbackResult.getCompleted() else "Sarvam playback failed."
         }
     }
 }
