@@ -32,6 +32,7 @@ app.get("/health", (_req, res) => {
 });
 
 app.post("/api/chat", async (req, res) => {
+  const requestStartedAt = Date.now();
   try {
     if (!ai) {
       return res.status(503).json({
@@ -49,6 +50,7 @@ app.post("/api/chat", async (req, res) => {
       });
     }
 
+    const geminiStartedAt = Date.now();
     const response = await ai.models.generateContent({
       model: process.env.GEMINI_MODEL || "gemini-3.5-flash-lite",
       contents: message,
@@ -74,6 +76,11 @@ LANGUAGE:
       }
     });
 
+    console.log("chat timing", {
+      geminiMs: Date.now() - geminiStartedAt,
+      totalMs: Date.now() - requestStartedAt
+    });
+
     res.json({
       reply: response.text || "I could not generate a response."
     });
@@ -92,6 +99,7 @@ LANGUAGE:
 });
 
 app.post("/api/tts", async (req, res) => {
+  const requestStartedAt = Date.now();
   try {
     const text = String(req.body?.text || "").trim();
 
@@ -115,6 +123,7 @@ app.post("/api/tts", async (req, res) => {
       ? "bn-IN"
       : "en-IN";
 
+    const ttsStartedAt = Date.now();
     const audioResponse = await sarvam.textToSpeech.convert({
       text,
       language_code: languageCode,
@@ -130,6 +139,11 @@ app.post("/api/tts", async (req, res) => {
     if (!encodedAudio) {
       throw new Error("Sarvam returned no audio data.");
     }
+
+    console.log("tts timing", {
+      sarvamMs: Date.now() - ttsStartedAt,
+      totalMs: Date.now() - requestStartedAt
+    });
 
     res.setHeader("Content-Type", "audio/mpeg");
     res.setHeader("Cache-Control", "no-store");
