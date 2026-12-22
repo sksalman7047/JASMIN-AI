@@ -37,7 +37,7 @@ jobs:
       - name: Restore debug keystore
         uses: actions/cache@v4
         with:
-          path: ~/.android/debug.keystore
+          path: ~/.config/.android/debug.keystore
           key: jasmin-debug-keystore-v1
 
       - name: Build APK and show SHA fingerprints
