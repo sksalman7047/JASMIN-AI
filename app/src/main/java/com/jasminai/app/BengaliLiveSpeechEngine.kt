@@ -1,0 +1,241 @@
+package com.jasminai.app
+
+import android.content.Context
+import android.media.AudioFormat
+import android.media.AudioRecord
+import android.media.MediaRecorder
+import android.media.audiofx.AcousticEchoCanceler
+import android.media.audiofx.NoiseSuppressor
+import android.util.Log
+import com.k2fsa.sherpa.onnx.EndpointConfig
+import com.k2fsa.sherpa.onnx.EndpointRule
+import com.k2fsa.sherpa.onnx.FeatureConfig
+import com.k2fsa.sherpa.onnx.OnlineModelConfig
+import com.k2fsa.sherpa.onnx.OnlineRecognizer
+import com.k2fsa.sherpa.onnx.OnlineRecognizerConfig
+import com.k2fsa.sherpa.onnx.OnlineTransducerModelConfig
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import org.apache.commons.compress.archivers.tar.TarArchiveInputStream
+import org.apache.commons.compress.compressors.bzip2.BZip2CompressorInputStream
+import java.io.BufferedInputStream
+import java.io.File
+import java.io.FileOutputStream
+import java.net.HttpURLConnection
+import java.net.URL
+import java.util.concurrent.atomic.AtomicBoolean
+import kotlin.concurrent.thread
+
+/**
+ * Continuous Bengali streaming recognition. The AudioRecord session stays open
+ * between utterances; endpoint detection resets only the decoder stream.
+ */
+class BengaliLiveSpeechEngine(
+    context: Context,
+    private val onPartial: (String) -> Unit,
+    private val onFinal: (String) -> Unit,
+    private val onStatus: (String) -> Unit,
+    private val onError: (String) -> Unit
+) {
+    companion object {
+        private const val TAG = "JASMIN_LIVE_ASR"
+        private const val SAMPLE_RATE = 16000
+        private const val MODEL_DIR = "sherpa-onnx-streaming-zipformer-bn-vosk-2026-02-09"
+        private const val MODEL_URL =
+            "https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/$MODEL_DIR.tar.bz2"
+    }
+
+    private val appContext = context.applicationContext
+    private val running = AtomicBoolean(false)
+    @Volatile private var audioRecord: AudioRecord? = null
+    @Volatile private var recognizer: OnlineRecognizer? = null
+    @Volatile private var worker: Thread? = null
+    @Volatile private var echoCanceler: AcousticEchoCanceler? = null
+    @Volatile private var noiseSuppressor: NoiseSuppressor? = null
+
+    suspend fun start() {
+        withContext(Dispatchers.IO) {
+            if (running.get()) return@withContext
+            onStatus("বাংলা ভয়েস মডেল প্রস্তুত হচ্ছে...")
+            val modelDir = ensureModel()
+            val config = OnlineRecognizerConfig(
+                featConfig = FeatureConfig(sampleRate = SAMPLE_RATE, featureDim = 80),
+                modelConfig = OnlineModelConfig(
+                    transducer = OnlineTransducerModelConfig(
+                        encoder = File(modelDir, "encoder.onnx").absolutePath,
+                        decoder = File(modelDir, "decoder.onnx").absolutePath,
+                        joiner = File(modelDir, "joiner.onnx").absolutePath
+                    ),
+                    tokens = File(modelDir, "tokens.txt").absolutePath,
+                    numThreads = 2,
+                    provider = "cpu",
+                    modelType = "zipformer2"
+                ),
+                endpointConfig = EndpointConfig(
+                    rule1 = EndpointRule(false, 2.4f, 0.0f),
+                    rule2 = EndpointRule(true, 0.85f, 0.0f),
+                    rule3 = EndpointRule(false, 0.0f, 20.0f)
+                ),
+                enableEndpoint = true,
+                decodingMethod = "greedy_search"
+            )
+            recognizer = OnlineRecognizer(config = config)
+            startAudio()
+        }
+    }
+
+    private fun ensureModel(): File {
+        val root = File(appContext.filesDir, "speech-models")
+        val target = File(root, MODEL_DIR)
+        val required = listOf("encoder.onnx", "decoder.onnx", "joiner.onnx", "tokens.txt")
+        if (required.all { File(target, it).length() > 0L }) return target
+
+        if (!root.exists() && !root.mkdirs()) error("Cannot create model directory")
+        val archive = File(root, "$MODEL_DIR.tar.bz2")
+        onStatus("বাংলা ভয়েস মডেল ডাউনলোড হচ্ছে (প্রায় ৯০ MB)...")
+        val connection = (URL(MODEL_URL).openConnection() as HttpURLConnection).apply {
+            connectTimeout = 20000
+            readTimeout = 60000
+            instanceFollowRedirects = true
+        }
+        try {
+            connection.connect()
+            if (connection.responseCode !in 200..299) {
+                error("Model download failed: HTTP ${connection.responseCode}")
+            }
+            connection.inputStream.use { input ->
+                FileOutputStream(archive).use { output -> input.copyTo(output) }
+            }
+        } finally {
+            connection.disconnect()
+        }
+
+        onStatus("বাংলা ভয়েস মডেল ইনস্টল হচ্ছে...")
+        val staging = File(root, "$MODEL_DIR.tmp")
+        staging.deleteRecursively()
+        if (!staging.mkdirs()) error("Cannot create model extraction directory")
+        BZip2CompressorInputStream(BufferedInputStream(archive.inputStream())).use { bz ->
+            TarArchiveInputStream(bz).use { tar ->
+                while (true) {
+                    val entry = tar.nextTarEntry ?: break
+                    val out = File(staging, entry.name)
+                    val canonicalRoot = staging.canonicalPath + File.separator
+                    if (out.canonicalPath != staging.canonicalPath &&
+                        !out.canonicalPath.startsWith(canonicalRoot)
+                    ) error("Invalid model archive path")
+                    if (entry.isDirectory) {
+                        out.mkdirs()
+                    } else {
+                        out.parentFile?.mkdirs()
+                        FileOutputStream(out).use { output -> tar.copyTo(output) }
+                    }
+                }
+            }
+        }
+        val extracted = File(staging, MODEL_DIR)
+        if (!required.all { File(extracted, it).length() > 0L }) {
+            staging.deleteRecursively()
+            archive.delete()
+            error("Downloaded Bengali model is incomplete")
+        }
+        target.deleteRecursively()
+        if (!extracted.renameTo(target)) {
+            extracted.copyRecursively(target, overwrite = true)
+        }
+        staging.deleteRecursively()
+        archive.delete()
+        return target
+    }
+
+    private fun startAudio() {
+        val minBuffer = AudioRecord.getMinBufferSize(
+            SAMPLE_RATE, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT
+        )
+        if (minBuffer <= 0) error("AudioRecord buffer unavailable: $minBuffer")
+        val record = AudioRecord(
+            MediaRecorder.AudioSource.VOICE_COMMUNICATION,
+            SAMPLE_RATE,
+            AudioFormat.CHANNEL_IN_MONO,
+            AudioFormat.ENCODING_PCM_16BIT,
+            maxOf(minBuffer * 2, SAMPLE_RATE / 2)
+        )
+        if (record.state != AudioRecord.STATE_INITIALIZED) {
+            record.release()
+            error("Microphone could not be initialized")
+        }
+
+        try {
+            if (AcousticEchoCanceler.isAvailable()) {
+                echoCanceler = AcousticEchoCanceler.create(record.audioSessionId)?.apply {
+                    enabled = true
+                }
+            }
+            if (NoiseSuppressor.isAvailable()) {
+                noiseSuppressor = NoiseSuppressor.create(record.audioSessionId)?.apply {
+                    enabled = true
+                }
+            }
+            record.startRecording()
+            audioRecord = record
+            running.set(true)
+            worker = thread(name = "JasminBengaliASR", start = true) { processAudio(record) }
+            onStatus("LISTENING...")
+            Log.i(TAG, "Continuous AudioRecord started; AEC=${echoCanceler?.enabled}, NS=${noiseSuppressor?.enabled}")
+        } catch (e: Exception) {
+            echoCanceler?.release()
+            noiseSuppressor?.release()
+            record.release()
+            throw e
+        }
+    }
+
+    private fun processAudio(record: AudioRecord) {
+        val asr = recognizer ?: return
+        val stream = asr.createStream()
+        val buffer = ShortArray(1600) // 100 ms at 16 kHz
+        var lastPartial = ""
+        try {
+            while (running.get()) {
+                val count = record.read(buffer, 0, buffer.size)
+                if (count <= 0) continue
+                val samples = FloatArray(count) { buffer[it] / 32768.0f }
+                stream.acceptWaveform(samples, SAMPLE_RATE)
+                while (asr.isReady(stream)) asr.decode(stream)
+
+                val result = asr.getResult(stream).text.trim()
+                if (result.isNotBlank() && result != lastPartial) {
+                    lastPartial = result
+                    onPartial(result)
+                }
+                if (asr.isEndpoint(stream)) {
+                    val finalText = asr.getResult(stream).text.trim()
+                    asr.reset(stream)
+                    lastPartial = ""
+                    if (finalText.isNotBlank()) onFinal(finalText)
+                }
+            }
+        } catch (e: Exception) {
+            if (running.get()) {
+                Log.e(TAG, "Audio recognition failed", e)
+                onError(e.message ?: "Audio recognition failed")
+            }
+        } finally {
+            stream.release()
+        }
+    }
+
+    fun stop() {
+        running.set(false)
+        try { audioRecord?.stop() } catch (_: Exception) {}
+        try { worker?.join(500) } catch (_: InterruptedException) {}
+        audioRecord?.release()
+        audioRecord = null
+        echoCanceler?.release()
+        echoCanceler = null
+        noiseSuppressor?.release()
+        noiseSuppressor = null
+        recognizer?.release()
+        recognizer = null
+        worker = null
+    }
+}
