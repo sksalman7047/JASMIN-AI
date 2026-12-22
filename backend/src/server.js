@@ -50,10 +50,31 @@ app.post("/api/chat", async (req, res) => {
       });
     }
 
+    const history = Array.isArray(req.body?.history)
+      ? req.body.history.slice(-20)
+      : [];
+
+    const conversation = history
+      .filter(item =>
+        item &&
+        (item.role === "user" || item.role === "model") &&
+        typeof item.text === "string" &&
+        item.text.trim().length > 0
+      )
+      .map(item => ({
+        role: item.role,
+        parts: [{ text: item.text.slice(0, 8000) }]
+      }));
+
+    conversation.push({
+      role: "user",
+      parts: [{ text: message }]
+    });
+
     const geminiStartedAt = Date.now();
     const response = await ai.models.generateContent({
       model: process.env.GEMINI_MODEL || "gemini-3.5-flash-lite",
-      contents: message,
+      contents: conversation,
       config: {
         systemInstruction: `
 You are Jasmin AI, a helpful multilingual AI assistant.
