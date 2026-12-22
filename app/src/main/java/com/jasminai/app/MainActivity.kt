@@ -4,6 +4,11 @@ package com.jasminai.app
 import android.Manifest
 import android.content.Context
 import android.content.Intent
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.PendingIntent
+import android.app.Notification
+import android.os.Build
 import android.content.pm.PackageManager
 import android.os.Bundle
 import android.os.SystemClock
@@ -224,6 +229,7 @@ private fun JasminScreen(
         } else null
     }
     var liveSpeechEngine by remember { mutableStateOf<BengaliLiveSpeechEngine?>(null) }
+    var microphoneMuted by remember { mutableStateOf(false) }
 
     fun startWakeService() {
         try {
@@ -547,6 +553,10 @@ private fun JasminScreen(
                             voiceOnlyMode = false
                             liveSpeechEngine?.stop()
                             liveSpeechEngine = null
+                            JasminVoiceNotification.cancel(context)
+                            JasminVoiceNotification.cancel(context)
+                            JasminVoiceNotification.cancel(context)
+                            JasminVoiceNotification.cancel(context)
                             listening = false
                             speaking = false
                             jasminState = JasminState.IDLE
@@ -584,6 +594,8 @@ private fun JasminScreen(
             }
         )
         liveSpeechEngine = engine
+        microphoneMuted = false
+        JasminVoiceNotification.show(context, false)
         scope.launch {
             try {
                 if (wakeListening) stopWakeService()
@@ -659,6 +671,38 @@ private fun JasminScreen(
 
     DisposableEffect(liveSpeechEngine) {
         onDispose { liveSpeechEngine?.stop() }
+    }
+
+    DisposableEffect(Unit) {
+        JasminVoiceNotification.onAction = { action ->
+            scope.launch {
+                when (action) {
+                    JasminVoiceNotification.ACTION_MUTE -> {
+                        microphoneMuted = !microphoneMuted
+                        liveSpeechEngine?.setMuted(microphoneMuted)
+                        JasminVoiceNotification.show(context, microphoneMuted)
+                        status = if (microphoneMuted) "MICROPHONE MUTED" else "LISTENING..."
+                    }
+                    JasminVoiceNotification.ACTION_END -> {
+                        continuousVoiceMode = false
+                        voiceOnlyMode = false
+                        liveSpeechEngine?.stop()
+                        liveSpeechEngine = null
+                        microphoneMuted = false
+                        listening = false
+                        speaking = false
+                        playbackController.stop()
+                        JasminVoiceNotification.cancel(context)
+                        jasminState = JasminState.IDLE
+                        status = "VOICE MODE STOPPED"
+                    }
+                }
+            }
+        }
+        onDispose {
+            JasminVoiceNotification.onAction = null
+            JasminVoiceNotification.cancel(context)
+        }
     }
 
     DisposableEffect(recognizer) {
