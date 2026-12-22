@@ -461,7 +461,7 @@ private fun JasminScreen(
                 bargeInDetected = false
                 scope.launch {
                     speakRequest(context, "হ্যাঁ, বলো।", playbackController)
-                    latestSend.value(interruptedText)
+                    sendMessage(interruptedText)
                 }
             }
 
@@ -1990,7 +1990,7 @@ private suspend fun speakRequest(
             }
         } catch (e: Exception) {
             finish("Sarvam playback error: ${e.message ?: "Could not play audio"}")
-            if (playbackResult.isCompleted) playbackResult.getCompleted() else "Sarvam playback failed."
+            playbackResult.await()
         }
     }
 }
