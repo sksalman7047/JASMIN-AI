@@ -92,15 +92,42 @@ class BengaliLiveSpeechEngine(
         val root = File(appContext.filesDir, "speech-models")
         val target = File(root, MODEL_DIR)
         val required = listOf("encoder.onnx", "decoder.onnx", "joiner.onnx", "tokens.txt")
-        if (required.all { File(target, it).length() > 0L }) return target
 
+        fun isValidModel(directory: File): Boolean {
+            val encoder = File(directory, "encoder.onnx")
+            val decoder = File(directory, "decoder.onnx")
+            val joiner = File(directory, "joiner.onnx")
+            val tokens = File(directory, "tokens.txt")
+            return encoder.isFile && encoder.length() > 1024L &&
+                decoder.isFile && decoder.length() > 1024L &&
+                joiner.isFile && joiner.length() > 1024L &&
+                tokens.isFile && tokens.length() > 100L
+        }
+
+        if (isValidModel(target)) {
+            Log.i(TAG, "Using verified Bengali model at ${target.absolutePath}")
+            return target
+        }
+
+        if (target.exists()) {
+            Log.w(TAG, "Existing Bengali model is incomplete; removing it")
+            target.deleteRecursively()
+        }
         if (!root.exists() && !root.mkdirs()) error("Cannot create model directory")
+
         val archive = File(root, "$MODEL_DIR.tar.bz2")
+        val downloadTemp = File(root, "$MODEL_DIR.tar.bz2.download")
+        val staging = File(root, "$MODEL_DIR.tmp")
+        archive.delete()
+        downloadTemp.delete()
+        staging.deleteRecursively()
+
         onStatus("বাংলা ভয়েস মডেল ডাউনলোড হচ্ছে (প্রায় ৯০ MB)...")
         val connection = (URL(MODEL_URL).openConnection() as HttpURLConnection).apply {
-            connectTimeout = 20000
-            readTimeout = 60000
+            connectTimeout = 30000
+            readTimeout = 120000
             instanceFollowRedirects = true
+            setRequestProperty("User-Agent", "JASMIN-AI-Android")
         }
         try {
             connection.connect()
@@ -108,54 +135,68 @@ class BengaliLiveSpeechEngine(
                 error("Model download failed: HTTP ${connection.responseCode}")
             }
             connection.inputStream.use { input ->
-                FileOutputStream(archive).use { output -> input.copyTo(output) }
+                FileOutputStream(downloadTemp).use { output -> input.copyTo(output) }
+            }
+            if (!downloadTemp.isFile || downloadTemp.length() < 1_000_000L) {
+                error("Bengali model download is incomplete (${downloadTemp.length()} bytes)")
+            }
+            if (!downloadTemp.renameTo(archive)) {
+                downloadTemp.copyTo(archive, overwrite = true)
+                downloadTemp.delete()
             }
         } finally {
             connection.disconnect()
+            downloadTemp.delete()
         }
 
         onStatus("বাংলা ভয়েস মডেল ইনস্টল হচ্ছে...")
-        val staging = File(root, "$MODEL_DIR.tmp")
-        staging.deleteRecursively()
         if (!staging.mkdirs()) error("Cannot create model extraction directory")
-        BZip2CompressorInputStream(BufferedInputStream(archive.inputStream())).use { bz ->
-            TarArchiveInputStream(bz).use { tar ->
-                while (true) {
-                    val entry = tar.nextTarEntry ?: break
-                    val out = File(staging, entry.name)
-                    val canonicalRoot = staging.canonicalPath + File.separator
-                    if (out.canonicalPath != staging.canonicalPath &&
-                        !out.canonicalPath.startsWith(canonicalRoot)
-                    ) error("Invalid model archive path")
-                    if (entry.isDirectory) {
-                        out.mkdirs()
-                    } else {
-                        out.parentFile?.mkdirs()
-                        FileOutputStream(out).use { output ->
-                            val buffer = ByteArray(8192)
-                            while (true) {
-                                val count = tar.read(buffer)
-                                if (count < 0) break
-                                output.write(buffer, 0, count)
+        try {
+            BZip2CompressorInputStream(BufferedInputStream(archive.inputStream())).use { bz ->
+                TarArchiveInputStream(bz).use { tar ->
+                    while (true) {
+                        val entry = tar.nextTarEntry ?: break
+                        val out = File(staging, entry.name)
+                        val canonicalRoot = staging.canonicalPath + File.separator
+                        if (out.canonicalPath != staging.canonicalPath &&
+                            !out.canonicalPath.startsWith(canonicalRoot)
+                        ) error("Invalid model archive path")
+                        if (entry.isDirectory) {
+                            out.mkdirs()
+                        } else {
+                            out.parentFile?.mkdirs()
+                            FileOutputStream(out).use { output ->
+                                val buffer = ByteArray(8192)
+                                while (true) {
+                                    val count = tar.read(buffer)
+                                    if (count < 0) break
+                                    output.write(buffer, 0, count)
+                                }
                             }
                         }
                     }
                 }
             }
-        }
-        val extracted = File(staging, MODEL_DIR)
-        if (!required.all { File(extracted, it).length() > 0L }) {
+
+            val extracted = File(staging, MODEL_DIR)
+            if (!isValidModel(extracted)) {
+                error("Downloaded Bengali model is incomplete or corrupted")
+            }
+
+            if (target.exists()) target.deleteRecursively()
+            if (!extracted.renameTo(target)) {
+                extracted.copyRecursively(target, overwrite = true)
+            }
+            if (!isValidModel(target)) {
+                target.deleteRecursively()
+                error("Bengali model installation verification failed")
+            }
+            Log.i(TAG, "Bengali model downloaded and verified successfully")
+            return target
+        } finally {
             staging.deleteRecursively()
             archive.delete()
-            error("Downloaded Bengali model is incomplete")
         }
-        target.deleteRecursively()
-        if (!extracted.renameTo(target)) {
-            extracted.copyRecursively(target, overwrite = true)
-        }
-        staging.deleteRecursively()
-        archive.delete()
-        return target
     }
 
     private fun startAudio() {
