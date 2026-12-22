@@ -477,13 +477,7 @@ private fun JasminScreen(
                 pendingBargeInText = ""
                 bargeInDetected = false
                 scope.launch {
-                    // Pause recognition while the acknowledgement is spoken to prevent self-echo.
-                    try { recognizer?.cancel() } catch (_: Exception) {}
-                    listening = false
-                    speaking = true
-                    status = "হ্যাঁ, বলো।"
-                    speakRequest(context, "হ্যাঁ, বলো।", playbackController)
-                    speaking = false
+                    // The user already spoke; send the captured utterance directly.
                     sendMessage(interruptedText)
                 }
             }
@@ -536,9 +530,16 @@ private fun JasminScreen(
         val engine = BengaliLiveSpeechEngine(
             context = context,
             onPartial = { partial ->
-                // Partial hypotheses are unstable and often contain speaker echo.
-                // Do not interrupt TTS until Android returns a final user utterance.
                 Log.d("JASMIN_LIVE_ASR", "Partial speech hypothesis received")
+            },
+            onSpeechStarted = {
+                if (speaking && busy && !bargeInDetected) {
+                    bargeInDetected = true
+                    pendingBargeInText = ""
+                    playbackController.stop()
+                    status = "JASMIN STOPPED — LISTENING TO YOU"
+                    Log.i("JASMIN_VOICE", "Playback interrupted at user speech onset")
+                }
             },
             onFinal = { spoken ->
                 scope.launch {
@@ -566,20 +567,15 @@ private fun JasminScreen(
                             status = "VOICE MODE STOPPED"
                         }
                         echo -> Log.d("JASMIN_LIVE_ASR", "Ignored probable speaker echo")
-                        speaking && !busy -> {
-                            // Jasmin's acknowledgement ("হ্যাঁ, বলো।") is also audible
-                            // to the microphone. Never treat speech captured during this
-                            // acknowledgement as a new user utterance.
-                            Log.d("JASMIN_LIVE_ASR", "Ignored speech during acknowledgement playback")
+                        bargeInDetected && busy -> {
+                            pendingBargeInText = spoken
+                            Log.i("JASMIN_LIVE_ASR", "Captured user utterance after immediate interruption")
                         }
-                        speaking && busy && !bargeInDetected -> {
+                        speaking && busy -> {
                             bargeInDetected = true
                             pendingBargeInText = spoken
                             playbackController.stop()
                             status = "JASMIN STOPPED — LISTENING TO YOU"
-                        }
-                        speaking && busy -> {
-                            Log.d("JASMIN_LIVE_ASR", "Ignored duplicate final while interruption is pending")
                         }
                         !busy -> {
                             bargeInDetected = false
@@ -886,14 +882,7 @@ private fun JasminScreen(
                                 pendingBargeInText = spoken
                             } else {
                                 bargeInDetected = false
-                                scope.launch {
-                                    try { recognizer?.cancel() } catch (_: Exception) {}
-                                    listening = false
-                                    speaking = true
-                                    speakRequest(context, "হ্যাঁ, বলো।", playbackController)
-                                    speaking = false
-                                    latestSend.value(spoken)
-                                }
+                                latestSend.value(spoken)
                             }
                         } else if (speaking && busy) {
                             // Ignore the assistant's own voice and reopen recognition.
