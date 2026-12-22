@@ -212,7 +212,8 @@ class BengaliLiveSpeechEngine(
         mainHandler.postDelayed({
             restartPending = false
             if (running.get()) {
-                try { speechRecognizer?.cancel() } catch (_: Exception) {}
+                // onResults/onError already terminate the previous recognition session.
+                // Calling cancel() here can emit ERROR_CLIENT and schedule a second restart.
                 startListeningInternal()
             }
         }, RESTART_DELAY_MS)
