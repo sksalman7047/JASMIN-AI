@@ -28,6 +28,7 @@ import kotlin.math.sqrt
 class BengaliLiveSpeechEngine(
     context: Context,
     private val onPartial: (String) -> Unit,
+    private val onSpeechStarted: () -> Unit,
     private val onFinal: (String) -> Unit,
     private val onStatus: (String) -> Unit,
     private val onError: (String) -> Unit
@@ -174,6 +175,9 @@ class BengaliLiveSpeechEngine(
                 while (preRoll.size > PRE_ROLL_FRAMES) preRoll.removeFirst()
                 if (voice) {
                     inSpeech = true
+                    mainHandler.post {
+                        if (running.get()) onSpeechStarted()
+                    }
                     silenceFrames = 0
                     speechFrames = ArrayList()
                     preRoll.forEach { speechFrames.add(it) }
