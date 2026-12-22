@@ -208,6 +208,7 @@ internal fun ProfileMemoryScreen(
             message = "Backup Password must be at least 8 characters."
             return
         }
+        val doc = userDoc ?: run { message = "Google account is not available."; return }
         busy = true
         message = "Saving securely..."
         try {
@@ -228,7 +229,7 @@ internal fun ProfileMemoryScreen(
             "profilePhoto" to profilePhoto,
             "updatedAt" to FieldValue.serverTimestamp()
         )
-        userDoc!!.set(profile, SetOptions.merge())
+        doc.set(profile, SetOptions.merge())
             .addOnSuccessListener {
                 if (apiKey.isBlank()) {
                     busy = false
@@ -236,7 +237,7 @@ internal fun ProfileMemoryScreen(
                 } else {
                     try {
                         val encryptedBackup = JasminKeyVault.encryptForCloud(apiKey.trim(), backupPassword)
-                        userDoc.collection("secure").document("apiKeyBackup")
+                        doc.collection("secure").document("apiKeyBackup")
                             .set(encryptedBackup + mapOf("updatedAt" to FieldValue.serverTimestamp()))
                             .addOnSuccessListener {
                                 busy = false
@@ -265,9 +266,10 @@ internal fun ProfileMemoryScreen(
             message = "Enter the Backup Password used when saving the key."
             return
         }
+        val doc = userDoc ?: run { message = "Google account is not available."; return }
         busy = true
         message = "Restoring encrypted backup..."
-        userDoc!!.collection("secure").document("apiKeyBackup").get()
+        doc.collection("secure").document("apiKeyBackup").get()
             .addOnSuccessListener { snapshot ->
                 if (!snapshot.exists()) {
                     busy = false
@@ -364,7 +366,7 @@ internal fun ProfileMemoryScreen(
                     visualTransformation = if (showPassword) VisualTransformation.None else PasswordVisualTransformation(),
                     trailingIcon = { TextButton(onClick = { showPassword = !showPassword }) { Text(if (showPassword) "Hide" else "Show") } }
                 )
-                Text("The password is never saved. You need it to restore the encrypted backup.", color = ProfileMuted, fontSize = 11.sp)
+                Text("The password is never saved. You need it to restore the encrypted backup. This saved key is not yet connected to replace the backend AI key.", color = ProfileMuted, fontSize = 11.sp)
                 Text(
                     if (hasCloudBackup) "Backed up to your account" else "No cloud backup yet",
                     color = if (hasCloudBackup) ProfileCyan else ProfileMuted,
