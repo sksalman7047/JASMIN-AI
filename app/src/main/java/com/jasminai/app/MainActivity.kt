@@ -159,6 +159,8 @@ private fun JasminScreen(
             ChatLine(false, "Hello! I'm Jasmin. How can I help you today?")
         )
     }
+    // Keep a separate hidden conversation context for voice-only mode too.
+    val conversationHistory = remember { mutableStateListOf<ChatLine>() }
 
     var input by remember { mutableStateOf("") }
     var busy by remember { mutableStateOf(false) }
@@ -270,6 +272,8 @@ private fun JasminScreen(
         if (message.isEmpty() || busy) return
 
         if (!voiceOnlyMode) lines.add(ChatLine(true, message))
+        conversationHistory.add(ChatLine(true, message))
+        while (conversationHistory.size > 20) conversationHistory.removeAt(0)
         input = ""
         busy = true
         speaking = false
@@ -350,14 +354,18 @@ private fun JasminScreen(
                                 $screenText
 
                                 Answer the user's question using this screen text. If the text does not contain the answer, say so clearly. Do not invent screen content.
-                                """.trimIndent()
+                                """.trimIndent(),
+                                conversationHistory.toList()
                             )
                         }
                     }
                 }
 
-                else -> chatRequest(message)
+                else -> chatRequest(message, conversationHistory.toList())
             }
+
+            conversationHistory.add(ChatLine(false, answer))
+            while (conversationHistory.size > 20) conversationHistory.removeAt(0)
 
             Log.i("JASMIN_TIMING", "answer ready after ${SystemClock.elapsedRealtime() - requestStartedAt}ms")
             if (!voiceOnlyMode) lines.add(ChatLine(false, answer))
@@ -1792,7 +1800,10 @@ private fun BottomNavigation(
 
 // GEMINI CHAT REQUEST
 
-private suspend fun chatRequest(message: String): String =
+private suspend fun chatRequest(
+    message: String,
+    history: List<ChatLine> = emptyList()
+): String =
     withContext(Dispatchers.IO) {
         var connection: HttpURLConnection? = null
 
@@ -1830,11 +1841,22 @@ private suspend fun chatRequest(message: String): String =
                 .replace("\n", "\\n")
                 .replace("\r", "\\r")
 
-            conn.outputStream.use {
-                it.write(
-                    "{\"message\":\"$escaped\"}".toByteArray(Charsets.UTF_8)
+            val historyJson = org.json.JSONArray()
+            history.forEach { line ->
+                historyJson.put(
+                    org.json.JSONObject()
+                        .put("role", if (line.fromUser) "user" else "model")
+                        .put("text", line.text)
                 )
             }
+
+            val payload = org.json.JSONObject()
+                .put("message", jasminMessage)
+                .put("history", historyJson)
+                .toString()
+                .toByteArray(Charsets.UTF_8)
+
+            conn.outputStream.use { it.write(payload) }
 
             val responseCode = conn.responseCode
 
