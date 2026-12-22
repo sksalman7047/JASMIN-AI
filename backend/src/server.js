@@ -119,9 +119,10 @@ app.post("/api/tts", async (req, res) => {
       text,
       language_code: languageCode,
       model: process.env.SARVAM_TTS_MODEL || "bulbul:v3",
-      speaker: process.env.SARVAM_TTS_SPEAKER || "roopa",
-      pace: 0.95,
-      pitch: 0.1,
+      speaker: process.env.SARVAM_TTS_SPEAKER || "suhani",
+      pace: 1.0,
+      pitch: 0.0,
+      temperature: 0.7,
       output_audio_codec: "mp3"
     });
 
