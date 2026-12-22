@@ -1008,6 +1008,7 @@ private fun JasminScreen(
                     VoiceOnlyScreen(
                         state = jasminState,
                         status = status,
+                        error = speechRecognizerError,
                         listening = listening,
                         onStart = { startListening() },
                         onStop = {
@@ -1168,6 +1169,7 @@ private fun HudIcon(symbol: String) {
 private fun VoiceOnlyScreen(
     state: JasminState,
     status: String,
+    error: String,
     listening: Boolean,
     onStart: () -> Unit,
     onStop: () -> Unit
@@ -1195,6 +1197,16 @@ private fun VoiceOnlyScreen(
                 textAlign = TextAlign.Center,
                 modifier = Modifier.padding(horizontal = 24.dp)
             )
+            if (error.isNotBlank()) {
+                Spacer(Modifier.height(8.dp))
+                Text(
+                    error,
+                    color = Color(0xFFFF9999),
+                    fontSize = 10.sp,
+                    textAlign = TextAlign.Center,
+                    modifier = Modifier.padding(horizontal = 24.dp)
+                )
+            }
             Spacer(Modifier.height(24.dp))
             if (!listening || state == JasminState.ERROR) {
                 Button(
