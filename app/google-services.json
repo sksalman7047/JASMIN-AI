@@ -14,11 +14,11 @@
       },
       "oauth_client": [
         {
-          "client_id": "221289259120-nj9nhs4eav2992c7vpmp9pjk45kv9l1m.apps.googleusercontent.com",
+          "client_id": "221289259120-mhkglog4etfq8smt2rkf1hus8jbvkf5u.apps.googleusercontent.com",
           "client_type": 1,
           "android_info": {
             "package_name": "com.jasminai.app",
-            "certificate_hash": "0d56d05bc11ec4cbd8a5e6a4046484b7274bbb90"
+            "certificate_hash": "8e46834716b36f2215c95da538db00b97b229c0b"
           }
         },
         {
