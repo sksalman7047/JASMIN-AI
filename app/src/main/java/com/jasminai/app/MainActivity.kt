@@ -488,7 +488,7 @@ private fun JasminScreen(
                 }
             }
 
-            if (continuousVoiceMode && recognizer != null && !listening && pendingBargeInText.isEmpty()) {
+            if (continuousVoiceMode && liveSpeechEngine == null && recognizer != null && !listening && pendingBargeInText.isEmpty()) {
                 delay(700)
                 if (continuousVoiceMode && !busy) {
                     val listenIntent = Intent(
@@ -613,6 +613,9 @@ private fun JasminScreen(
             }
         )
         liveSpeechEngine = engine
+        // The legacy recognizer must release the microphone before the live engine starts.
+        try { recognizer?.cancel() } catch (_: Exception) {}
+        listening = false
         microphoneMuted = false
         JasminVoiceNotification.show(context, false)
         scope.launch {
@@ -662,11 +665,11 @@ private fun JasminScreen(
         }
 
     fun restartContinuousListening() {
-        if (!continuousVoiceMode || (busy && !speaking) || recognizer == null) return
+        if (!continuousVoiceMode || liveSpeechEngine != null || (busy && !speaking) || recognizer == null) return
 
         scope.launch {
             delay(700)
-            if (continuousVoiceMode && (!busy || speaking) && !listening) {
+            if (continuousVoiceMode && liveSpeechEngine == null && (!busy || speaking) && !listening) {
                 val intent = Intent(
                     RecognizerIntent.ACTION_RECOGNIZE_SPEECH
                 ).apply {
@@ -684,7 +687,7 @@ private fun JasminScreen(
                 try {
                     recognizer?.cancel()
                     delay(250)
-                    if (continuousVoiceMode && (!busy || speaking) && !listening) {
+                    if (continuousVoiceMode && liveSpeechEngine == null && (!busy || speaking) && !listening) {
                         recognizer?.startListening(intent)
                         listening = true
                         jasminState = JasminState.LISTENING
@@ -742,11 +745,13 @@ private fun JasminScreen(
         if (recognizer != null) {
             recognizer.setRecognitionListener(object : RecognitionListener {
                 override fun onReadyForSpeech(params: Bundle?) {
+                    if (liveSpeechEngine != null) return
                     listening = true
                     status = "LISTENING..."
                 }
 
                 override fun onBeginningOfSpeech() {
+                    if (liveSpeechEngine != null) return
                     // Speech onset alone is not enough: Android may hear Jasmin through the speaker.
                     status = if (speaking && busy) "LISTENING FOR YOUR VOICE" else "HEARING YOUR VOICE"
                 }
@@ -755,12 +760,14 @@ private fun JasminScreen(
                 override fun onBufferReceived(buffer: ByteArray?) {}
 
                 override fun onEndOfSpeech() {
+                    if (liveSpeechEngine != null) return
                     speechEndAtMs[0] = SystemClock.elapsedRealtime()
                     listening = false
                     status = "PROCESSING YOUR VOICE"
                 }
 
                 override fun onError(error: Int) {
+                    if (liveSpeechEngine != null) return
                     listening = false
                     Log.w("JASMIN_VOICE", "SpeechRecognizer error code=$error")
 
@@ -814,6 +821,7 @@ private fun JasminScreen(
                 }
 
                 override fun onResults(results: Bundle?) {
+                    if (liveSpeechEngine != null) return
                     val recognitionDelay = if (speechEndAtMs[0] > 0L) SystemClock.elapsedRealtime() - speechEndAtMs[0] else -1L
                     Log.i("JASMIN_TIMING", "speech recognition result delay ${recognitionDelay}ms")
                     listening = false
@@ -903,6 +911,7 @@ private fun JasminScreen(
                 }
 
                 override fun onPartialResults(partialResults: Bundle?) {
+                    if (liveSpeechEngine != null) return
                     val partial = partialResults
                         ?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
                         ?.firstOrNull().orEmpty()
