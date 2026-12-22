@@ -1770,6 +1770,13 @@ private fun JasminAuthGate(
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
 
+    var currentUser by remember {
+        mutableStateOf(FirebaseAuth.getInstance().currentUser)
+    }
+
+    var loading by remember { mutableStateOf(false) }
+    var errorMessage by remember { mutableStateOf("") }
+
     val legacyGoogleLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.StartActivityForResult()
     ) { activityResult ->
@@ -1815,13 +1822,6 @@ private fun JasminAuthGate(
             errorMessage = "Google sign-in was cancelled."
         }
     }
-
-    var currentUser by remember {
-        mutableStateOf(FirebaseAuth.getInstance().currentUser)
-    }
-
-    var loading by remember { mutableStateOf(false) }
-    var errorMessage by remember { mutableStateOf("") }
 
     if (currentUser != null) {
         content()
