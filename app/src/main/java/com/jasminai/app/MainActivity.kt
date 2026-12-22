@@ -567,9 +567,11 @@ private fun JasminScreen(
             },
             onStatus = { message ->
                 scope.launch {
-                    listening = true
-                    jasminState = JasminState.LISTENING
                     status = message
+                    if (message.equals("LISTENING...", ignoreCase = true)) {
+                        listening = true
+                        jasminState = JasminState.LISTENING
+                    }
                 }
             },
             onError = { message ->
@@ -920,6 +922,9 @@ private fun JasminScreen(
                 if (voiceOnlyMode) {
                     VoiceOnlyScreen(
                         state = jasminState,
+                        status = status,
+                        listening = listening,
+                        onStart = { startListening() },
                         onStop = {
                             continuousVoiceMode = false
                             voiceOnlyMode = false
@@ -1077,6 +1082,9 @@ private fun HudIcon(symbol: String) {
 @Composable
 private fun VoiceOnlyScreen(
     state: JasminState,
+    status: String,
+    listening: Boolean,
+    onStart: () -> Unit,
     onStop: () -> Unit
 ) {
     Box(
@@ -1094,7 +1102,25 @@ private fun VoiceOnlyScreen(
             verticalArrangement = Arrangement.Center
         ) {
             AiCore(state = state, coreSize = 270.dp)
-            Spacer(Modifier.height(44.dp))
+            Spacer(Modifier.height(24.dp))
+            Text(
+                status,
+                color = if (state == JasminState.ERROR) Color(0xFFFF7777) else Cyan,
+                fontSize = 11.sp,
+                textAlign = TextAlign.Center,
+                modifier = Modifier.padding(horizontal = 24.dp)
+            )
+            Spacer(Modifier.height(24.dp))
+            if (!listening || state == JasminState.ERROR) {
+                Button(
+                    onClick = onStart,
+                    shape = RoundedCornerShape(24.dp),
+                    colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF087EBA))
+                ) {
+                    Text("🎙  START / RETRY MICROPHONE", color = Color.White)
+                }
+            }
+            Spacer(Modifier.height(12.dp))
             Button(
                 onClick = onStop,
                 modifier = Modifier.size(62.dp),
