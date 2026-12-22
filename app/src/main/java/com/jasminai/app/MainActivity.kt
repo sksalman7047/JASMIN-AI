@@ -599,10 +599,15 @@ private fun JasminScreen(
             },
             onError = { message ->
                 scope.launch {
+                    // Release a failed AudioRecord engine so the retry button can create a fresh one.
+                    val failedEngine = liveSpeechEngine
+                    liveSpeechEngine = null
+                    failedEngine?.stop()
                     listening = false
                     jasminState = JasminState.ERROR
                     speechRecognizerError = message
                     status = "LIVE MICROPHONE ERROR"
+                    Log.e("JASMIN_LIVE_ASR", "Live voice engine failed; released for retry: $message")
                 }
             }
         )
