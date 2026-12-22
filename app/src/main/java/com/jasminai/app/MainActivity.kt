@@ -223,6 +223,7 @@ private fun JasminScreen(
             SpeechRecognizer.createSpeechRecognizer(context)
         } else null
     }
+    var liveSpeechEngine by remember { mutableStateOf<BengaliLiveSpeechEngine?>(null) }
 
     fun startWakeService() {
         try {
@@ -423,18 +424,7 @@ private fun JasminScreen(
                 val ttsStartedAt = SystemClock.elapsedRealtime()
                 Log.i("JASMIN_TIMING", "TTS request started")
 
-                // Keep recognition active during playback so the user's voice can interrupt Jasmin.
-                if (continuousVoiceMode && recognizer != null) {
-                    try {
-                        recognizer.cancel()
-                        delay(180)
-                        recognizer.startListening(jasminRecognitionIntent())
-                        listening = true
-                    } catch (e: Exception) {
-                        listening = false
-                        Log.w("JASMIN_VOICE", "Could not keep microphone active during speech", e)
-                    }
-                }
+                // Continuous AudioRecord stays active during TTS; hardware AEC filters speaker echo.
 
                 currentAssistantSpeech = answer
                 val error = speakRequest(context, answer, playbackController)
@@ -511,42 +501,111 @@ private fun JasminScreen(
         sendMessage(message)
     }
 
+    fun startBengaliLiveListening() {
+        if (liveSpeechEngine != null) return
+        voiceOnlyMode = true
+        continuousVoiceMode = true
+        selectedTab = "Home"
+        status = "STARTING CONTINUOUS BENGALI MICROPHONE..."
+        jasminState = JasminState.LISTENING
+        speechRecognizerError = ""
+        val engine = BengaliLiveSpeechEngine(
+            context = context,
+            onPartial = { partial ->
+                scope.launch {
+                    if (speaking && busy && !bargeInDetected) {
+                        val heard = partial.lowercase(Locale.ROOT)
+                            .filter { it.isLetterOrDigit() || it.isWhitespace() }
+                            .replace(Regex("\\s+"), " ").trim()
+                        val assistant = currentAssistantSpeech.lowercase(Locale.ROOT)
+                            .filter { it.isLetterOrDigit() || it.isWhitespace() }
+                            .replace(Regex("\\s+"), " ").trim()
+                        if (heard.length >= 3 && !assistant.contains(heard)) {
+                            bargeInDetected = true
+                            playbackController.stop()
+                            status = "JASMIN STOPPED — LISTENING TO YOU"
+                        }
+                    }
+                }
+            },
+            onFinal = { spoken ->
+                scope.launch {
+                    val normalized = spoken.lowercase(Locale.ROOT)
+                        .filter { it.isLetterOrDigit() || it.isWhitespace() }
+                        .replace(Regex("\\s+"), " ").trim()
+                    val assistant = currentAssistantSpeech.lowercase(Locale.ROOT)
+                        .filter { it.isLetterOrDigit() || it.isWhitespace() }
+                        .replace(Regex("\\s+"), " ").trim()
+                    val echo = speaking && busy && normalized.isNotBlank() &&
+                        (assistant.contains(normalized) ||
+                            (assistant.length >= 24 && normalized.contains(assistant.take(24))))
+                    val stop = normalized == "stop" || normalized.startsWith("stop ") ||
+                        normalized in setOf("বন্ধ", "থামো", "থাম", "কথা বলব না", "কথা বলবো না")
+                    when {
+                        stop -> {
+                            continuousVoiceMode = false
+                            voiceOnlyMode = false
+                            liveSpeechEngine?.stop()
+                            liveSpeechEngine = null
+                            listening = false
+                            speaking = false
+                            jasminState = JasminState.IDLE
+                            status = "VOICE MODE STOPPED"
+                        }
+                        echo -> Log.d("JASMIN_LIVE_ASR", "Ignored probable speaker echo")
+                        speaking && busy -> {
+                            bargeInDetected = true
+                            pendingBargeInText = spoken
+                            playbackController.stop()
+                        }
+                        !busy -> {
+                            bargeInDetected = false
+                            sendMessage(spoken)
+                        }
+                    }
+                }
+            },
+            onStatus = { message ->
+                scope.launch {
+                    listening = true
+                    jasminState = JasminState.LISTENING
+                    status = message
+                }
+            },
+            onError = { message ->
+                scope.launch {
+                    listening = false
+                    jasminState = JasminState.ERROR
+                    speechRecognizerError = message
+                    status = "LIVE MICROPHONE ERROR"
+                }
+            }
+        )
+        liveSpeechEngine = engine
+        scope.launch {
+            try {
+                if (wakeListening) stopWakeService()
+                engine.start()
+                listening = true
+                jasminState = JasminState.LISTENING
+                status = "LISTENING..."
+            } catch (e: Exception) {
+                liveSpeechEngine = null
+                listening = false
+                jasminState = JasminState.ERROR
+                speechRecognizerError = "বাংলা ভয়েস ইঞ্জিন চালু হয়নি: \${e.message}"
+                status = "VOICE ENGINE ERROR"
+                engine.stop()
+            }
+        }
+    }
+
     val permissionLauncher =
         rememberLauncherForActivityResult(
             ActivityResultContracts.RequestPermission()
         ) { granted ->
             if (granted) {
-                speechRecognizerError = ""
-                listening = true
-                jasminState = JasminState.LISTENING
-                status = "LISTENING TO YOU"
-
-                val intent = Intent(
-                    RecognizerIntent.ACTION_RECOGNIZE_SPEECH
-                ).apply {
-                    putExtra(
-                        RecognizerIntent.EXTRA_LANGUAGE_MODEL,
-                        RecognizerIntent.LANGUAGE_MODEL_FREE_FORM
-                    )
-                    putExtra(RecognizerIntent.EXTRA_LANGUAGE, "bn-IN")
-                    putExtra(RecognizerIntent.EXTRA_LANGUAGE_PREFERENCE, "bn-IN")
-                    putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
-                    putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 1)
-                    putExtra(RecognizerIntent.EXTRA_PROMPT, "Speak to Jasmin")
-                }
-
-                try {
-                    recognizer?.startListening(intent) ?: run {
-                        listening = false
-                        jasminState = JasminState.ERROR
-                        speechRecognizerError =
-                            "Speech recognition is not available on this device."
-                    }
-                } catch (e: Exception) {
-                    listening = false
-                    jasminState = JasminState.ERROR
-                    speechRecognizerError = "Microphone error: ${e.message}"
-                }
+                startBengaliLiveListening()
             } else {
                 listening = false
                 jasminState = JasminState.ERROR
@@ -595,6 +654,10 @@ private fun JasminScreen(
     }
 
     val speechEndAtMs = remember { longArrayOf(0L) }
+
+    DisposableEffect(liveSpeechEngine) {
+        onDispose { liveSpeechEngine?.stop() }
+    }
 
     DisposableEffect(recognizer) {
         if (recognizer != null) {
@@ -796,17 +859,10 @@ private fun JasminScreen(
     }
 
     fun startListening() {
-        if (busy || listening) return
+        if (busy || listening || liveSpeechEngine != null) return
         voiceOnlyMode = true
         selectedTab = "Home"
         continuousVoiceMode = true
-
-        if (recognizer == null) {
-            speechRecognizerError =
-                "Speech recognition is not available on this device."
-            return
-        }
-
         permissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
     }
 
@@ -867,6 +923,8 @@ private fun JasminScreen(
                         onStop = {
                             continuousVoiceMode = false
                             voiceOnlyMode = false
+                            liveSpeechEngine?.stop()
+                            liveSpeechEngine = null
                             try { recognizer?.cancel() } catch (_: Exception) {}
                             listening = false
                             speaking = false
@@ -903,6 +961,8 @@ private fun JasminScreen(
                         onMic = { startListening() },
                         onStopMic = {
                             continuousVoiceMode = false
+                            liveSpeechEngine?.stop()
+                            liveSpeechEngine = null
                             recognizer?.stopListening()
                             listening = false
                             status = "READY TO ASSIST"
