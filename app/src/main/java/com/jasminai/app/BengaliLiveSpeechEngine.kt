@@ -238,10 +238,7 @@ class BengaliLiveSpeechEngine(
                 try { recognizer?.destroy() } catch (_: Exception) {}
             }
         }
-        appContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
-            .edit()
-            .remove(STAGE_KEY)
-            .remove(ERROR_KEY)
-            .commit()
+        // Preserve the last diagnostic stage so MainActivity can show it
+        // after the app is reopened. MainActivity clears it after displaying.
     }
 }
