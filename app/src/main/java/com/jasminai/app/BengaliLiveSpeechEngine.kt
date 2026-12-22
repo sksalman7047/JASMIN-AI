@@ -86,21 +86,33 @@ class BengaliLiveSpeechEngine(
 
                     override fun onRmsChanged(rmsdB: Float) {}
                     override fun onBufferReceived(buffer: ByteArray?) {}
-                    override fun onEndOfSpeech() {}
+                    override fun onEndOfSpeech() {
+                        if (running.get()) onStatus("PROCESSING SPEECH...")
+                    }
 
                     override fun onError(error: Int) {
                         Log.w(TAG, "Android speech recognition error=$error")
                         if (!running.get()) return
-                        when (error) {
-                            SpeechRecognizer.ERROR_NO_MATCH,
-                            SpeechRecognizer.ERROR_SPEECH_TIMEOUT,
-                            SpeechRecognizer.ERROR_RECOGNIZER_BUSY -> scheduleRestart()
-                            else -> {
-                                saveStage("ANDROID_RECOGNIZER_ERROR", "SpeechRecognizer error code=$error")
-                                onError("Android speech recognition error code=$error")
-                                scheduleRestart()
-                            }
+                        val detail = when (error) {
+                            SpeechRecognizer.ERROR_AUDIO -> "AUDIO"
+                            SpeechRecognizer.ERROR_CLIENT -> "CLIENT"
+                            SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS -> "PERMISSION"
+                            SpeechRecognizer.ERROR_NETWORK -> "NETWORK"
+                            SpeechRecognizer.ERROR_NETWORK_TIMEOUT -> "NETWORK_TIMEOUT"
+                            SpeechRecognizer.ERROR_NO_MATCH -> "NO_MATCH"
+                            SpeechRecognizer.ERROR_RECOGNIZER_BUSY -> "BUSY"
+                            SpeechRecognizer.ERROR_SERVER -> "SERVER"
+                            SpeechRecognizer.ERROR_SPEECH_TIMEOUT -> "SPEECH_TIMEOUT"
+                            else -> "UNKNOWN"
                         }
+                        saveStage("ANDROID_RECOGNIZER_ERROR", "code=$error ($detail)")
+                        onStatus("MIC ERROR $error: $detail — RETRYING")
+                        if (error != SpeechRecognizer.ERROR_NO_MATCH &&
+                            error != SpeechRecognizer.ERROR_SPEECH_TIMEOUT &&
+                            error != SpeechRecognizer.ERROR_RECOGNIZER_BUSY) {
+                            onError("Android speech recognition error $error: $detail")
+                        }
+                        scheduleRestart()
                     }
 
                     override fun onResults(results: Bundle?) {
