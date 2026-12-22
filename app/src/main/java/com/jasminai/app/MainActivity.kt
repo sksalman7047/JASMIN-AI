@@ -164,6 +164,7 @@ private fun JasminScreen(
     var speaking by remember { mutableStateOf(false) }
     var listening by remember { mutableStateOf(false) }
     var continuousVoiceMode by remember { mutableStateOf(false) }
+    var voiceOnlyMode by remember { mutableStateOf(false) }
     var wakeListening by remember { mutableStateOf(false) }
     var status by remember { mutableStateOf("SYSTEM READY") }
     var voiceError by remember { mutableStateOf("") }
@@ -264,7 +265,7 @@ private fun JasminScreen(
         val message = rawMessage.trim()
         if (message.isEmpty() || busy) return
 
-        lines.add(ChatLine(true, message))
+        if (!voiceOnlyMode) lines.add(ChatLine(true, message))
         input = ""
         busy = true
         speaking = false
@@ -272,7 +273,7 @@ private fun JasminScreen(
         status = "JASMIN IS THINKING"
         voiceError = ""
         speechRecognizerError = ""
-        selectedTab = "Chat"
+        if (!voiceOnlyMode) selectedTab = "Chat"
 
         scope.launch {
             val lower = message.lowercase(Locale.ROOT)
@@ -354,7 +355,7 @@ private fun JasminScreen(
                 else -> chatRequest(message)
             }
 
-            lines.add(ChatLine(false, answer))
+            if (!voiceOnlyMode) lines.add(ChatLine(false, answer))
 
             if (answer.startsWith("Connection error")) {
                 status = "BACKEND CONNECTION ERROR"
@@ -585,6 +586,7 @@ private fun JasminScreen(
 
                         if (shouldStopVoice) {
                             continuousVoiceMode = false
+                            voiceOnlyMode = false
                             try {
                                 recognizer?.cancel()
                             } catch (_: Exception) {
@@ -627,6 +629,8 @@ private fun JasminScreen(
 
     fun startListening() {
         if (busy || listening) return
+        voiceOnlyMode = true
+        selectedTab = "Home"
         continuousVoiceMode = true
 
         if (recognizer == null) {
@@ -689,7 +693,20 @@ private fun JasminScreen(
                     .weight(1f)
                     .fillMaxWidth()
             ) {
-                when (selectedTab) {
+                if (voiceOnlyMode) {
+                    VoiceOnlyScreen(
+                        state = jasminState,
+                        onStop = {
+                            continuousVoiceMode = false
+                            voiceOnlyMode = false
+                            try { recognizer?.cancel() } catch (_: Exception) {}
+                            listening = false
+                            speaking = false
+                            jasminState = JasminState.IDLE
+                            status = "READY TO ASSIST"
+                        }
+                    )
+                } else when (selectedTab) {
                     "Home" -> HomeScreen(
                         status = status,
                         state = jasminState,
@@ -757,10 +774,12 @@ private fun JasminScreen(
                 }
             }
 
-            BottomNavigation(
-                selected = selectedTab,
-                onSelect = { selectedTab = it }
-            )
+            if (!voiceOnlyMode) {
+                BottomNavigation(
+                    selected = selectedTab,
+                    onSelect = { selectedTab = it }
+                )
+            }
         }
     }
 }
@@ -823,6 +842,42 @@ private fun HudIcon(symbol: String) {
         contentAlignment = Alignment.Center
     ) {
         Text(symbol, color = Cyan, fontSize = 16.sp)
+    }
+}
+
+@Composable
+private fun VoiceOnlyScreen(
+    state: JasminState,
+    onStop: () -> Unit
+) {
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(
+                Brush.verticalGradient(
+                    listOf(Color(0xFF071B36), Color(0xFF030C1A), Color(0xFF01050D))
+                )
+            ),
+        contentAlignment = Alignment.Center
+    ) {
+        Column(
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.Center
+        ) {
+            AiCore(state = state, coreSize = 270.dp)
+            Spacer(Modifier.height(44.dp))
+            Button(
+                onClick = onStop,
+                modifier = Modifier.size(62.dp),
+                shape = CircleShape,
+                contentPadding = PaddingValues(0.dp),
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = Color(0xFF9D3345)
+                )
+            ) {
+                Text("■", color = Color.White, fontSize = 23.sp)
+            }
+        }
     }
 }
 
