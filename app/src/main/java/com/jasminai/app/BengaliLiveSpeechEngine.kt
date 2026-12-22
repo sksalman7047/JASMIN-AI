@@ -60,8 +60,14 @@ class BengaliLiveSpeechEngine(
     suspend fun start() {
         withContext(Dispatchers.IO) {
             if (running.get()) return@withContext
+            appContext.getSharedPreferences("jasmin_voice_diag", Context.MODE_PRIVATE)
+                .edit().putString("last_stage", "MODEL_PREPARE").apply()
+            Log.i(TAG, "VOICE_DIAG stage=MODEL_PREPARE")
             onStatus("বাংলা ভয়েস মডেল প্রস্তুত হচ্ছে...")
             val modelDir = ensureModel()
+            appContext.getSharedPreferences("jasmin_voice_diag", Context.MODE_PRIVATE)
+                .edit().putString("last_stage", "RECOGNIZER_INIT").apply()
+            Log.i(TAG, "VOICE_DIAG stage=RECOGNIZER_INIT")
             val config = OnlineRecognizerConfig(
                 featConfig = FeatureConfig(sampleRate = SAMPLE_RATE, featureDim = 80),
                 modelConfig = OnlineModelConfig(
@@ -84,7 +90,13 @@ class BengaliLiveSpeechEngine(
                 decodingMethod = "greedy_search"
             )
             recognizer = OnlineRecognizer(config = config)
+            appContext.getSharedPreferences("jasmin_voice_diag", Context.MODE_PRIVATE)
+                .edit().putString("last_stage", "AUDIO_START").apply()
+            Log.i(TAG, "VOICE_DIAG stage=AUDIO_START")
             startAudio()
+            appContext.getSharedPreferences("jasmin_voice_diag", Context.MODE_PRIVATE)
+                .edit().putString("last_stage", "LISTENING_STARTED").apply()
+            Log.i(TAG, "VOICE_DIAG stage=LISTENING_STARTED")
         }
     }
 
