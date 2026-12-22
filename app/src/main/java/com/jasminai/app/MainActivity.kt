@@ -173,9 +173,26 @@ private fun JasminScreen(
     var status by remember { mutableStateOf("SYSTEM READY") }
     var voiceError by remember { mutableStateOf("") }
     var selectedTab by remember { mutableStateOf("Home") }
+    var savedMemory by remember { mutableStateOf("") }
     var partialSpeech by remember { mutableStateOf("") }
     var speechRecognizerError by remember { mutableStateOf("") }
     var jasminState by remember { mutableStateOf(JasminState.IDLE) }
+
+    LaunchedEffect(Unit) {
+        val signedInUser = FirebaseAuth.getInstance().currentUser
+        if (signedInUser != null) {
+            try {
+                val profile = FirebaseFirestore.getInstance()
+                    .collection("users")
+                    .document(signedInUser.uid)
+                    .get()
+                    .awaitTask()
+                savedMemory = profile.getString("memoryText").orEmpty()
+            } catch (e: Exception) {
+                Log.w("JASMIN_MEMORY", "Could not load account memory", e)
+            }
+        }
+    }
 
     val recognizer = remember {
         if (SpeechRecognizer.isRecognitionAvailable(context)) {
@@ -355,13 +372,14 @@ private fun JasminScreen(
 
                                 Answer the user's question using this screen text. If the text does not contain the answer, say so clearly. Do not invent screen content.
                                 """.trimIndent(),
-                                conversationHistory.dropLast(1)
+                                conversationHistory.dropLast(1),
+                                savedMemory
                             )
                         }
                     }
                 }
 
-                else -> chatRequest(message, conversationHistory.dropLast(1))
+                else -> chatRequest(message, conversationHistory.dropLast(1), savedMemory)
             }
 
             conversationHistory.add(ChatLine(false, answer))
@@ -1713,7 +1731,8 @@ private fun BottomNavigation(
 
 private suspend fun chatRequest(
     message: String,
-    history: List<ChatLine> = emptyList()
+    history: List<ChatLine> = emptyList(),
+    savedMemory: String = ""
 ): String =
     withContext(Dispatchers.IO) {
         var connection: HttpURLConnection? = null
@@ -1742,7 +1761,7 @@ private suspend fun chatRequest(
                 ব্যবহারকারী কোনো বাস্তব কাজ বা তথ্য চাইলে পরিষ্কার ও নির্ভুলভাবে সাহায্য করবে। তার সীমা ও পছন্দকে সম্মান করবে।
                 উত্তর সংক্ষিপ্ত ও কথোপকথনের মতো রাখবে। ভয়েসে বলার উপযোগী স্বাভাবিক বাক্য ব্যবহার করবে।
 
-                ব্যবহারকারীর বার্তা:
+                                ব্যবহারকারীর সংরক্ষিত স্মৃতি (যদি থাকে, প্রাসঙ্গিক হলে ব্যবহার করবে; নতুন তথ্য বানাবে না):\n                $savedMemory\n\n                ব্যবহারকারীর বার্তা:
                 $message
             """.trimIndent()
 
