@@ -48,6 +48,7 @@ class BengaliLiveSpeechEngine(
 
     private val appContext = context.applicationContext
     private val running = AtomicBoolean(false)
+    private val muted = AtomicBoolean(false)
     @Volatile private var audioRecord: AudioRecord? = null
     @Volatile private var recognizer: OnlineRecognizer? = null
     @Volatile private var worker: Thread? = null
@@ -214,6 +215,7 @@ class BengaliLiveSpeechEngine(
                 stream.acceptWaveform(samples, SAMPLE_RATE)
                 while (asr.isReady(stream)) asr.decode(stream)
 
+                if (muted.get()) continue
                 val result = asr.getResult(stream).text.trim()
                 if (result.isNotBlank() && result != lastPartial) {
                     lastPartial = result
@@ -236,7 +238,13 @@ class BengaliLiveSpeechEngine(
         }
     }
 
+    fun setMuted(value: Boolean) {
+        muted.set(value)
+        Log.i(TAG, "Microphone input muted=$value")
+    }
+
     fun stop() {
+        muted.set(false)
         running.set(false)
         try { audioRecord?.stop() } catch (_: Exception) {}
         try { worker?.join(500) } catch (_: InterruptedException) {}
