@@ -100,7 +100,12 @@ class JasminWakeService : Service() {
 
                     if (!wakeDetected) {
                         wakeDetected = true
-                        showWakeNotification(score)
+                        val launched =
+                            JasminAccessibilityService.instance
+                                ?.launchJasminVoice() == true
+                        if (!launched) {
+                            showWakeNotification(score)
+                        }
                     }
                 },
                 { score ->
