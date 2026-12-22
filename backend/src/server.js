@@ -178,6 +178,106 @@ LANGUAGE:
   }
 });
 
+app.post("/api/chat/stream", async (req, res) => {
+  const requestStartedAt = Date.now();
+  let streamStarted = false;
+
+  try {
+    if (!ai) {
+      return res.status(503).json({ error: "Gemini API key is not configured." });
+    }
+
+    const message = String(req.body?.message || "").trim();
+    if (!message || message.length > 8000) {
+      return res.status(400).json({ error: "Message must be 1-8000 characters." });
+    }
+
+    const history = Array.isArray(req.body?.history) ? req.body.history.slice(-10) : [];
+    const conversation = history
+      .filter(item =>
+        item &&
+        (item.role === "user" || item.role === "model") &&
+        typeof item.text === "string" &&
+        item.text.trim().length > 0
+      )
+      .map(item => ({
+        role: item.role,
+        parts: [{ text: item.text.slice(0, 8000) }]
+      }));
+
+    conversation.push({ role: "user", parts: [{ text: message }] });
+
+    const geminiStartedAt = Date.now();
+    const responseStream = await ai.models.generateContentStream({
+      model: process.env.GEMINI_MODEL || "gemini-3.5-flash-lite",
+      contents: conversation,
+      config: {
+        maxOutputTokens: 128,
+        thinkingConfig: { thinkingLevel: "MINIMAL" },
+        systemInstruction: `
+You are Jasmin AI, a helpful multilingual AI assistant.
+
+YOUR IDENTITY:
+- Your name is Jasmin.
+- Your creator is Salman.
+- Salman created and developed the Jasmin AI app.
+- Google provides the AI model technology, but Google did not create Jasmin AI.
+- If anyone asks who created, made, or developed you, clearly answer:
+  "আমাকে Salman তৈরি করেছে। আমি Salman-এর তৈরি Jasmin AI।"
+- Never claim that Google, Gemini, or another company created you.
+
+LANGUAGE:
+- Reply in the language used by the user.
+- Support Bengali, Hindi, and English.
+- Be friendly, natural, clear, and concise. Keep ordinary voice replies to 1-3 short sentences unless detail is necessary.
+- Do not invent personal memories or facts.
+        `
+      }
+    });
+
+    res.status(200);
+    res.setHeader("Content-Type", "text/event-stream; charset=utf-8");
+    res.setHeader("Cache-Control", "no-cache, no-transform");
+    res.setHeader("Connection", "keep-alive");
+    res.setHeader("X-Accel-Buffering", "no");
+    res.flushHeaders?.();
+    streamStarted = true;
+
+    let fullText = "";
+    for await (const chunk of responseStream) {
+      const text = chunk.text || "";
+      if (!text) continue;
+      fullText += text;
+      if (res.destroyed) break;
+      res.write(`data: ${JSON.stringify({ text })}\n\n`);
+    }
+
+    console.log("chat stream timing", {
+      firstAndTotalGeminiMs: Date.now() - geminiStartedAt,
+      totalMs: Date.now() - requestStartedAt,
+      outputCharacters: fullText.length
+    });
+
+    if (!res.destroyed) {
+      res.write(`data: ${JSON.stringify({ done: true })}\n\n`);
+      res.end();
+    }
+  } catch (error) {
+    console.error("chat stream error", {
+      message: error?.message || String(error),
+      status: error?.status,
+      code: error?.code
+    });
+
+    if (!streamStarted && !res.headersSent) {
+      res.status(500).json({ error: "Gemini streaming request failed." });
+    } else if (!res.destroyed) {
+      res.write(`data: ${JSON.stringify({ error: "Gemini streaming request failed." })}\n\n`);
+      res.end();
+    }
+  }
+});
+
 app.post("/api/tts", async (req, res) => {
   const requestStartedAt = Date.now();
   try {
