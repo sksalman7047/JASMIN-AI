@@ -613,15 +613,16 @@ private fun JasminScreen(
 
     val permissionLauncher =
         rememberLauncherForActivityResult(
-            ActivityResultContracts.RequestPermission()
-        ) { granted ->
-            if (granted) {
+            ActivityResultContracts.RequestMultiplePermissions()
+        ) { results ->
+            val audioGranted = results[Manifest.permission.RECORD_AUDIO] == true ||
+                ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
+            if (audioGranted) {
                 startBengaliLiveListening()
             } else {
                 listening = false
                 jasminState = JasminState.ERROR
-                speechRecognizerError =
-                    "Microphone permission is required to talk to Jasmin."
+                speechRecognizerError = "Microphone permission is required to talk to Jasmin."
             }
         }
 
@@ -906,7 +907,11 @@ private fun JasminScreen(
         voiceOnlyMode = true
         selectedTab = "Home"
         continuousVoiceMode = true
-        permissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
+        val requested = mutableListOf(Manifest.permission.RECORD_AUDIO)
+        if (android.os.Build.VERSION.SDK_INT >= 33 &&
+            ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
+        ) requested.add(Manifest.permission.POST_NOTIFICATIONS)
+        permissionLauncher.launch(requested.toTypedArray())
     }
 
     LaunchedEffect(startVoiceRequest) {
