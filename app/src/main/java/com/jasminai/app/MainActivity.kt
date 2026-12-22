@@ -464,6 +464,45 @@ private fun JasminScreen(
             }
         }
 
+    fun restartContinuousListening() {
+        if (!continuousVoiceMode || busy || recognizer == null) return
+
+        scope.launch {
+            delay(1200)
+            if (continuousVoiceMode && !busy && !listening) {
+                val intent = Intent(
+                    RecognizerIntent.ACTION_RECOGNIZE_SPEECH
+                ).apply {
+                    putExtra(
+                        RecognizerIntent.EXTRA_LANGUAGE_MODEL,
+                        RecognizerIntent.LANGUAGE_MODEL_FREE_FORM
+                    )
+                    putExtra(RecognizerIntent.EXTRA_LANGUAGE, "bn-IN")
+                    putExtra(RecognizerIntent.EXTRA_LANGUAGE_PREFERENCE, "bn-IN")
+                    putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
+                    putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 1)
+                    putExtra(RecognizerIntent.EXTRA_PROMPT, "Speak to Jasmin")
+                }
+
+                try {
+                    recognizer?.cancel()
+                    delay(250)
+                    if (continuousVoiceMode && !busy) {
+                        recognizer?.startListening(intent)
+                        listening = true
+                        jasminState = JasminState.LISTENING
+                        status = "LISTENING..."
+                        speechRecognizerError = ""
+                    }
+                } catch (e: Exception) {
+                    listening = false
+                    jasminState = JasminState.ERROR
+                    speechRecognizerError = "Microphone error: ${e.message}"
+                }
+            }
+        }
+    }
+
     DisposableEffect(recognizer) {
         if (recognizer != null) {
             recognizer.setRecognitionListener(object : RecognitionListener {
@@ -501,10 +540,17 @@ private fun JasminScreen(
                         SpeechRecognizer.ERROR_NO_MATCH ->
                             "I couldn't understand. Please try again."
                         SpeechRecognizer.ERROR_RECOGNIZER_BUSY ->
-                            "Speech service is busy. Try again."
+                            "Speech service is busy. Retrying..."
                         SpeechRecognizer.ERROR_SPEECH_TIMEOUT ->
-                            "No speech detected. Try again."
-                        else -> "Speech recognition failed. Try again."
+                            "No speech detected. Listening again..."
+                        else -> "Speech recognition failed. Retrying..."
+                    }
+
+                    if (continuousVoiceMode &&
+                        error != SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS &&
+                        error != SpeechRecognizer.ERROR_CLIENT
+                    ) {
+                        restartContinuousListening()
                     }
                 }
 
@@ -523,6 +569,7 @@ private fun JasminScreen(
                     } else {
                         jasminState = JasminState.IDLE
                         status = "READY TO ASSIST"
+                        restartContinuousListening()
                     }
                 }
 
