@@ -96,13 +96,25 @@ class BengaliLiveSpeechEngine(
                 recorder = input
 
                 if (AcousticEchoCanceler.isAvailable()) {
-                    echoCanceler = AcousticEchoCanceler.create(input.audioSessionId)?.apply { enabled = true }
+                    try {
+                        echoCanceler = AcousticEchoCanceler.create(input.audioSessionId)?.apply { enabled = true }
+                    } catch (effectError: Exception) {
+                        Log.w(TAG, "AEC could not attach to capture session", effectError)
+                    }
                 }
                 if (NoiseSuppressor.isAvailable()) {
-                    noiseSuppressor = NoiseSuppressor.create(input.audioSessionId)?.apply { enabled = true }
+                    try {
+                        noiseSuppressor = NoiseSuppressor.create(input.audioSessionId)?.apply { enabled = true }
+                    } catch (effectError: Exception) {
+                        Log.w(TAG, "Noise suppressor unavailable for this session", effectError)
+                    }
                 }
                 if (AutomaticGainControl.isAvailable()) {
-                    gainControl = AutomaticGainControl.create(input.audioSessionId)?.apply { enabled = true }
+                    try {
+                        gainControl = AutomaticGainControl.create(input.audioSessionId)?.apply { enabled = true }
+                    } catch (effectError: Exception) {
+                        Log.w(TAG, "Automatic gain control unavailable for this session", effectError)
+                    }
                 }
 
                 input.startRecording()
