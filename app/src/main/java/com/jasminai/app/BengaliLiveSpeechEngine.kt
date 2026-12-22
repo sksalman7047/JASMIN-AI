@@ -215,6 +215,10 @@ class BengaliLiveSpeechEngine(
                 try { recognizer?.destroy() } catch (_: Exception) {}
             }
         }
-        saveStage("STOPPED")
+        appContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+            .edit()
+            .remove(STAGE_KEY)
+            .remove(ERROR_KEY)
+            .commit()
     }
 }
