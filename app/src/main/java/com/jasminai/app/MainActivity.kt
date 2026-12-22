@@ -6,6 +6,8 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Bundle
+import android.os.SystemClock
+import android.util.Log
 import android.speech.RecognitionListener
 import android.speech.RecognizerIntent
 import android.speech.SpeechRecognizer
@@ -262,6 +264,8 @@ private fun JasminScreen(
     }
 
     fun sendMessage(rawMessage: String) {
+        val requestStartedAt = SystemClock.elapsedRealtime()
+        Log.i("JASMIN_TIMING", "sendMessage started")
         val message = rawMessage.trim()
         if (message.isEmpty() || busy) return
 
@@ -355,6 +359,7 @@ private fun JasminScreen(
                 else -> chatRequest(message)
             }
 
+            Log.i("JASMIN_TIMING", "answer ready after ${SystemClock.elapsedRealtime() - requestStartedAt}ms")
             if (!voiceOnlyMode) lines.add(ChatLine(false, answer))
 
             if (answer.startsWith("Connection error")) {
@@ -365,7 +370,10 @@ private fun JasminScreen(
                 jasminState = JasminState.SPEAKING
                 speaking = true
 
+                val ttsStartedAt = SystemClock.elapsedRealtime()
+                Log.i("JASMIN_TIMING", "TTS request started")
                 val error = speakRequest(context, answer)
+                Log.i("JASMIN_TIMING", "TTS playback finished after ${SystemClock.elapsedRealtime() - ttsStartedAt}ms")
 
                 speaking = false
                 if (error == null) {
@@ -504,6 +512,8 @@ private fun JasminScreen(
         }
     }
 
+    val speechEndAtMs = remember { longArrayOf(0L) }
+
     DisposableEffect(recognizer) {
         if (recognizer != null) {
             recognizer.setRecognitionListener(object : RecognitionListener {
@@ -520,6 +530,7 @@ private fun JasminScreen(
                 override fun onBufferReceived(buffer: ByteArray?) {}
 
                 override fun onEndOfSpeech() {
+                    speechEndAtMs[0] = SystemClock.elapsedRealtime()
                     listening = false
                     status = "PROCESSING YOUR VOICE"
                 }
@@ -556,6 +567,8 @@ private fun JasminScreen(
                 }
 
                 override fun onResults(results: Bundle?) {
+                    val recognitionDelay = if (speechEndAtMs[0] > 0L) SystemClock.elapsedRealtime() - speechEndAtMs[0] else -1L
+                    Log.i("JASMIN_TIMING", "speech recognition result delay ${recognitionDelay}ms")
                     listening = false
                     partialSpeech = ""
 
@@ -1895,6 +1908,7 @@ private suspend fun speakRequest(
                 }
 
                 val audioBytes = conn.inputStream.use { it.readBytes() }
+                Log.i("JASMIN_TIMING", "TTS audio downloaded: ${audioBytes.size} bytes")
                 if (audioBytes.isEmpty()) {
                     throw IllegalStateException("Sarvam returned empty audio.")
                 }
@@ -1920,6 +1934,7 @@ private suspend fun speakRequest(
         try {
             player.setDataSource(audioFile.absolutePath)
             player.setOnPreparedListener { mediaPlayer ->
+                Log.i("JASMIN_TIMING", "MediaPlayer prepared; audio playback starts")
                 mediaPlayer.start()
             }
             player.setOnCompletionListener { mediaPlayer ->
