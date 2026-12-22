@@ -1819,7 +1819,20 @@ private fun JasminAuthGate(
             }
         } else {
             loading = false
-            errorMessage = "Google sign-in was cancelled."
+            val googleError = try {
+                GoogleSignIn.getSignedInAccountFromIntent(activityResult.data)
+                    .exception
+            } catch (e: Exception) {
+                e
+            }
+            errorMessage = when {
+                googleError != null ->
+                    "Google Sign-In error: ${googleError.message ?: googleError.javaClass.simpleName}"
+                activityResult.resultCode == android.app.Activity.RESULT_CANCELED ->
+                    "Google Sign-In cancelled (RESULT_CANCELED). Check Google account selection and OAuth configuration."
+                else ->
+                    "Google Sign-In failed. Result code: ${activityResult.resultCode}"
+            }
         }
     }
 
