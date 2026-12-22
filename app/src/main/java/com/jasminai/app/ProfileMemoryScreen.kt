@@ -389,13 +389,28 @@ internal fun ProfileMemoryScreen(
                     fontSize = 11.sp
                 )
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Button(onClick = { saveAll() }, enabled = !busy, modifier = Modifier.weight(1f)) {
+                    Button(
+                        onClick = {
+                            message = "Save button tapped. Checking account..."
+                            saveAll()
+                        },
+                        enabled = !busy,
+                        modifier = Modifier.weight(1f)
+                    ) {
                         Text(if (busy) "Please wait..." else "Save")
                     }
                     OutlinedButton(onClick = { restoreKey() }, enabled = !busy && hasCloudBackup, modifier = Modifier.weight(1f)) {
                         Text("Restore")
                     }
                 }
+                Text(
+                    message,
+                    color = if (message.contains("failed", ignoreCase = true) ||
+                        message.contains("error", ignoreCase = true)) Color(0xFFFF8585) else ProfileCyan,
+                    fontSize = 12.sp,
+                    textAlign = TextAlign.Center,
+                    modifier = Modifier.fillMaxWidth()
+                )
             }
         }
 
@@ -433,9 +448,6 @@ internal fun ProfileMemoryScreen(
             }
         }
 
-        if (message.isNotBlank()) {
-            Text(message, color = ProfileCyan, fontSize = 11.sp, textAlign = TextAlign.Center, modifier = Modifier.fillMaxWidth())
-        }
         Spacer(Modifier.height(12.dp))
     }
 }
