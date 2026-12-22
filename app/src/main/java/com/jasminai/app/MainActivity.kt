@@ -601,11 +601,13 @@ private fun JasminScreen(
                 jasminState = JasminState.LISTENING
                 status = "LISTENING..."
             } catch (e: Exception) {
+                Log.e("JASMIN_LIVE_ASR", "Bengali voice engine startup failed", e)
                 liveSpeechEngine = null
                 listening = false
                 jasminState = JasminState.ERROR
-                speechRecognizerError = "বাংলা ভয়েস ইঞ্জিন চালু হয়নি: \${e.message}"
+                speechRecognizerError = "বাংলা ভয়েস ইঞ্জিন চালু হয়নি: ${e.message ?: e.javaClass.simpleName}"
                 status = "VOICE ENGINE ERROR"
+                JasminVoiceNotification.cancel(context)
                 engine.stop()
             }
         }
