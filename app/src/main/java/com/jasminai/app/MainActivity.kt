@@ -706,7 +706,10 @@ private fun JasminScreen(
     val speechEndAtMs = remember { longArrayOf(0L) }
 
     DisposableEffect(liveSpeechEngine) {
-        onDispose { liveSpeechEngine?.stop() }
+        // Capture this effect's engine. Reading liveSpeechEngine inside onDispose
+        // can resolve to the NEW engine when the previous effect is disposed.
+        val engineOwnedByThisEffect = liveSpeechEngine
+        onDispose { engineOwnedByThisEffect?.stop() }
     }
 
     DisposableEffect(Unit) {
