@@ -554,9 +554,6 @@ private fun JasminScreen(
                             liveSpeechEngine?.stop()
                             liveSpeechEngine = null
                             JasminVoiceNotification.cancel(context)
-                            JasminVoiceNotification.cancel(context)
-                            JasminVoiceNotification.cancel(context)
-                            JasminVoiceNotification.cancel(context)
                             listening = false
                             speaking = false
                             jasminState = JasminState.IDLE
