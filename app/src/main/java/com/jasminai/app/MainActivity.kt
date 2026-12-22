@@ -563,9 +563,42 @@ private fun JasminScreen(
                         ?.firstOrNull()
 
                     if (!spoken.isNullOrBlank()) {
-                        jasminState = JasminState.THINKING
-                        status = "VOICE RECEIVED"
-                        latestSend.value(spoken)
+                        val stopCommand = spoken
+                            .lowercase()
+                            .trim()
+                            .filter { it.isLetterOrDigit() || it.isWhitespace() }
+                            .replace(Regex("\\s+"), " ")
+
+                        val shouldStopVoice =
+                            stopCommand == "stop" ||
+                            stopCommand.startsWith("stop ") ||
+                            stopCommand in setOf(
+                                "বন্ধ",
+                                "থামো",
+                                "থাম",
+                                "কথা বলব না",
+                                "কথা বলবো না",
+                                "কথা বলবোনা",
+                                "আর কথা বলব না",
+                                "আর কথা বলবো না"
+                            )
+
+                        if (shouldStopVoice) {
+                            continuousVoiceMode = false
+                            try {
+                                recognizer?.cancel()
+                            } catch (_: Exception) {
+                            }
+                            listening = false
+                            partialSpeech = ""
+                            jasminState = JasminState.IDLE
+                            status = "VOICE MODE STOPPED"
+                            speechRecognizerError = ""
+                        } else {
+                            jasminState = JasminState.THINKING
+                            status = "VOICE RECEIVED"
+                            latestSend.value(spoken)
+                        }
                     } else {
                         jasminState = JasminState.IDLE
                         status = "READY TO ASSIST"
