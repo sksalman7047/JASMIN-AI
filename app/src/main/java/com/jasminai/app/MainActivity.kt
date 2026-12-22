@@ -200,6 +200,7 @@ private fun JasminScreen(
     val playbackController = remember { JasminPlaybackController() }
     var bargeInDetected by remember { mutableStateOf(false) }
     var pendingBargeInText by remember { mutableStateOf("") }
+    var currentAssistantSpeech by remember { mutableStateOf("") }
 
     LaunchedEffect(Unit) {
         val signedInUser = FirebaseAuth.getInstance().currentUser
@@ -435,10 +436,12 @@ private fun JasminScreen(
                     }
                 }
 
+                currentAssistantSpeech = answer
                 val error = speakRequest(context, answer, playbackController)
                 Log.i("JASMIN_TIMING", "TTS playback finished after ${SystemClock.elapsedRealtime() - ttsStartedAt}ms")
 
                 speaking = false
+                currentAssistantSpeech = ""
                 if (error == null || error == "__INTERRUPTED__") {
                     status = if (error == "__INTERRUPTED__") "VOICE INTERRUPTED" else "VOICE COMPLETED"
                     jasminState = if (listening) JasminState.LISTENING else JasminState.IDLE
@@ -460,7 +463,13 @@ private fun JasminScreen(
                 pendingBargeInText = ""
                 bargeInDetected = false
                 scope.launch {
+                    // Pause recognition while the acknowledgement is spoken to prevent self-echo.
+                    try { recognizer?.cancel() } catch (_: Exception) {}
+                    listening = false
+                    speaking = true
+                    status = "হ্যাঁ, বলো।"
                     speakRequest(context, "হ্যাঁ, বলো।", playbackController)
+                    speaking = false
                     sendMessage(interruptedText)
                 }
             }
@@ -547,11 +556,11 @@ private fun JasminScreen(
         }
 
     fun restartContinuousListening() {
-        if (!continuousVoiceMode || busy || recognizer == null) return
+        if (!continuousVoiceMode || (busy && !speaking) || recognizer == null) return
 
         scope.launch {
-            delay(1200)
-            if (continuousVoiceMode && !busy && !listening) {
+            delay(700)
+            if (continuousVoiceMode && (!busy || speaking) && !listening) {
                 val intent = Intent(
                     RecognizerIntent.ACTION_RECOGNIZE_SPEECH
                 ).apply {
@@ -569,7 +578,7 @@ private fun JasminScreen(
                 try {
                     recognizer?.cancel()
                     delay(250)
-                    if (continuousVoiceMode && !busy) {
+                    if (continuousVoiceMode && (!busy || speaking) && !listening) {
                         recognizer?.startListening(intent)
                         listening = true
                         jasminState = JasminState.LISTENING
@@ -596,14 +605,8 @@ private fun JasminScreen(
                 }
 
                 override fun onBeginningOfSpeech() {
-                    if (speaking && busy) {
-                        bargeInDetected = true
-                        playbackController.stop()
-                        status = "JASMIN STOPPED — LISTENING TO YOU"
-                        Log.i("JASMIN_VOICE", "Barge-in detected; stopping current speech")
-                    } else {
-                        status = "HEARING YOUR VOICE"
-                    }
+                    // Speech onset alone is not enough: Android may hear Jasmin through the speaker.
+                    status = if (speaking && busy) "LISTENING FOR YOUR VOICE" else "HEARING YOUR VOICE"
                 }
 
                 override fun onRmsChanged(rmsdB: Float) {}
@@ -679,6 +682,22 @@ private fun JasminScreen(
                         ?.firstOrNull()
 
                     if (!spoken.isNullOrBlank()) {
+                        val normalizedSpoken = spoken.lowercase(Locale.ROOT)
+                            .filter { it.isLetterOrDigit() || it.isWhitespace() }
+                            .replace(Regex("\\s+"), " ").trim()
+                        val normalizedAssistant = currentAssistantSpeech.lowercase(Locale.ROOT)
+                            .filter { it.isLetterOrDigit() || it.isWhitespace() }
+                            .replace(Regex("\\s+"), " ").trim()
+                        val matchesJasminEcho = speaking && busy &&
+                            normalizedSpoken.isNotBlank() &&
+                            normalizedAssistant.contains(normalizedSpoken)
+
+                        if (speaking && busy && !bargeInDetected && !matchesJasminEcho) {
+                            bargeInDetected = true
+                            playbackController.stop()
+                            status = "JASMIN STOPPED — LISTENING TO YOU"
+                        }
+
                         val stopCommand = spoken
                             .lowercase()
                             .trim()
@@ -717,10 +736,18 @@ private fun JasminScreen(
                             } else {
                                 bargeInDetected = false
                                 scope.launch {
+                                    try { recognizer?.cancel() } catch (_: Exception) {}
+                                    listening = false
+                                    speaking = true
                                     speakRequest(context, "হ্যাঁ, বলো।", playbackController)
+                                    speaking = false
                                     latestSend.value(spoken)
                                 }
                             }
+                        } else if (speaking && busy) {
+                            // Ignore the assistant's own voice and reopen recognition.
+                            partialSpeech = ""
+                            restartContinuousListening()
                         } else {
                             jasminState = JasminState.THINKING
                             status = "VOICE RECEIVED"
@@ -734,9 +761,25 @@ private fun JasminScreen(
                 }
 
                 override fun onPartialResults(partialResults: Bundle?) {
-                    partialSpeech = partialResults
+                    val partial = partialResults
                         ?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
                         ?.firstOrNull().orEmpty()
+                    partialSpeech = partial
+
+                    if (speaking && busy && !bargeInDetected && partial.length >= 2) {
+                        val heard = partial.lowercase(Locale.ROOT)
+                            .filter { it.isLetterOrDigit() || it.isWhitespace() }
+                            .replace(Regex("\\s+"), " ").trim()
+                        val assistantText = currentAssistantSpeech.lowercase(Locale.ROOT)
+                            .filter { it.isLetterOrDigit() || it.isWhitespace() }
+                            .replace(Regex("\\s+"), " ").trim()
+                        if (heard.isNotBlank() && !assistantText.contains(heard)) {
+                            bargeInDetected = true
+                            playbackController.stop()
+                            status = "JASMIN STOPPED — LISTENING TO YOU"
+                            Log.i("JASMIN_VOICE", "Barge-in confirmed from non-echo partial speech")
+                        }
+                    }
                 }
 
                 override fun onEvent(eventType: Int, params: Bundle?) {}
