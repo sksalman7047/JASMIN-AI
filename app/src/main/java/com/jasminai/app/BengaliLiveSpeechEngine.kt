@@ -1,23 +1,29 @@
 package com.jasminai.app
 
 import android.content.Context
-import android.content.Intent
-import android.os.Build
-import android.os.Bundle
+import android.media.AudioFormat
+import android.media.AudioRecord
+import android.media.MediaRecorder
+import android.media.audiofx.AcousticEchoCanceler
+import android.media.audiofx.AutomaticGainControl
+import android.media.audiofx.NoiseSuppressor
 import android.os.Handler
 import android.os.Looper
-import android.speech.RecognitionListener
-import android.speech.RecognizerIntent
-import android.speech.SpeechRecognizer
 import android.util.Log
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import org.json.JSONObject
+import java.io.ByteArrayOutputStream
+import java.io.DataOutputStream
+import java.net.HttpURLConnection
+import java.net.URL
 import java.util.concurrent.atomic.AtomicBoolean
+import kotlin.math.sqrt
 
 /**
- * Continuous multilingual speech input using Android's speech service.
- * Uses system recognition instead of loading a native sherpa/ONNX model,
- * which previously crashed while constructing OnlineRecognizer.
+ * App-owned microphone capture with hardware AEC/NS and Sarvam Saaras v4 STT.
+ * Unlike Android SpeechRecognizer, AudioRecord gives this app an audio session
+ * to which AcousticEchoCanceler can be attached.
  */
 class BengaliLiveSpeechEngine(
     context: Context,
@@ -28,232 +34,277 @@ class BengaliLiveSpeechEngine(
 ) {
     companion object {
         private const val TAG = "JASMIN_LIVE_ASR"
-        private const val PREFS = "jasmin_voice_diag"
-        private const val STAGE_KEY = "last_stage"
-        private const val ERROR_KEY = "last_error"
-        private const val RESTART_DELAY_MS = 500L
-        private const val NO_MATCH_RESTART_DELAY_MS = 1100L
-        private const val EXTRA_ENABLE_LANGUAGE_SWITCH =
-            "android.speech.extra.ENABLE_LANGUAGE_SWITCH"
-        private const val EXTRA_LANGUAGE_SWITCH_ALLOWED_LANGUAGES =
-            "android.speech.extra.LANGUAGE_SWITCH_ALLOWED_LANGUAGES"
-        private const val EXTRA_ENABLE_LANGUAGE_DETECTION =
-            "android.speech.extra.ENABLE_LANGUAGE_DETECTION"
-        private const val EXTRA_LANGUAGE_DETECTION_ALLOWED_LANGUAGES =
-            "android.speech.extra.LANGUAGE_DETECTION_ALLOWED_LANGUAGES"
+        private const val SAMPLE_RATE = 16000
+        private const val FRAME_SAMPLES = 320 // 20 ms
+        private const val SILENCE_END_FRAMES = 32 // 640 ms
+        private const val MIN_SPEECH_FRAMES = 10
+        private const val MAX_SEGMENT_FRAMES = 1000 // 20 seconds
+        private const val PRE_ROLL_FRAMES = 15 // 300 ms
     }
 
     private val appContext = context.applicationContext
     private val running = AtomicBoolean(false)
     private val muted = AtomicBoolean(false)
     private val mainHandler = Handler(Looper.getMainLooper())
+    @Volatile private var recorder: AudioRecord? = null
+    @Volatile private var captureThread: Thread? = null
+    @Volatile private var echoCanceler: AcousticEchoCanceler? = null
+    @Volatile private var noiseSuppressor: NoiseSuppressor? = null
+    @Volatile private var gainControl: AutomaticGainControl? = null
+    @Volatile private var originalAudioMode: Int? = null
+    @Volatile private var originalSpeakerphone: Boolean? = null
 
-    @Volatile private var speechRecognizer: SpeechRecognizer? = null
-    @Volatile private var restartPending = false
+    private fun status(value: String) {
+        mainHandler.post { if (running.get()) onStatus(value) }
+    }
 
-    private fun saveStage(stage: String, error: String? = null) {
-        val edit = appContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
-            .edit()
-            .putString(STAGE_KEY, stage)
-        if (error != null) edit.putString(ERROR_KEY, error.take(500))
-        edit.commit()
-        Log.i(TAG, "VOICE_DIAG stage=$stage")
+    private fun fail(value: String) {
+        mainHandler.post { if (running.get()) onError(value) }
     }
 
     suspend fun start() {
-        withContext(Dispatchers.Main.immediate) {
-            if (running.get()) return@withContext
-            if (!SpeechRecognizer.isRecognitionAvailable(appContext)) {
-                error("এই ফোনে Android Speech Recognition service পাওয়া যায়নি")
-            }
-
-            saveStage("ANDROID_RECOGNIZER_INIT")
-            running.set(true)
-
+        withContext(Dispatchers.IO) {
+            if (!running.compareAndSet(false, true)) return@withContext
             try {
-                val recognizer = SpeechRecognizer.createSpeechRecognizer(appContext)
-                speechRecognizer = recognizer
-                recognizer.setRecognitionListener(object : RecognitionListener {
-                    override fun onReadyForSpeech(params: Bundle?) {
-                        if (running.get()) {
-                            saveStage("CALLBACK_READY_FOR_SPEECH")
-                            onStatus("LISTENING...")
-                        }
-                    }
+                val minBuffer = AudioRecord.getMinBufferSize(
+                    SAMPLE_RATE,
+                    AudioFormat.CHANNEL_IN_MONO,
+                    AudioFormat.ENCODING_PCM_16BIT
+                )
+                if (minBuffer <= 0) error("AudioRecord buffer unavailable: $minBuffer")
 
-                    override fun onBeginningOfSpeech() {
-                        saveStage("CALLBACK_BEGINNING_OF_SPEECH")
-                        Log.d(TAG, "Speech input detected")
-                        onStatus("HEARING YOUR VOICE...")
-                    }
+                val audioManager = appContext.getSystemService(Context.AUDIO_SERVICE) as android.media.AudioManager
+                originalAudioMode = audioManager.mode
+                @Suppress("DEPRECATION")
+                originalSpeakerphone = audioManager.isSpeakerphoneOn
+                audioManager.mode = android.media.AudioManager.MODE_IN_COMMUNICATION
+                @Suppress("DEPRECATION")
+                run { audioManager.isSpeakerphoneOn = true }
 
-                    override fun onRmsChanged(rmsdB: Float) {
-                        if (running.get() && rmsdB > -2f) {
-                            Log.d(TAG, "Microphone audio level detected: $rmsdB dB")
-                        }
-                    }
-                    override fun onBufferReceived(buffer: ByteArray?) {}
-                    override fun onEndOfSpeech() {
-                        if (running.get()) {
-                            saveStage("CALLBACK_END_OF_SPEECH")
-                            onStatus("PROCESSING SPEECH...")
-                        }
-                    }
+                val bufferBytes = maxOf(minBuffer, FRAME_SAMPLES * 2 * 4)
+                val input = AudioRecord(
+                    MediaRecorder.AudioSource.VOICE_COMMUNICATION,
+                    SAMPLE_RATE,
+                    AudioFormat.CHANNEL_IN_MONO,
+                    AudioFormat.ENCODING_PCM_16BIT,
+                    bufferBytes
+                )
+                if (input.state != AudioRecord.STATE_INITIALIZED) {
+                    input.release()
+                    error("AudioRecord initialization failed")
+                }
+                recorder = input
 
-                    override fun onError(error: Int) {
-                        Log.w(TAG, "Android speech recognition error=$error")
-                        if (!running.get()) return
-                        val detail = when (error) {
-                            SpeechRecognizer.ERROR_AUDIO -> "AUDIO"
-                            SpeechRecognizer.ERROR_CLIENT -> "CLIENT"
-                            SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS -> "PERMISSION"
-                            SpeechRecognizer.ERROR_NETWORK -> "NETWORK"
-                            SpeechRecognizer.ERROR_NETWORK_TIMEOUT -> "NETWORK_TIMEOUT"
-                            SpeechRecognizer.ERROR_NO_MATCH -> "NO_MATCH"
-                            SpeechRecognizer.ERROR_RECOGNIZER_BUSY -> "BUSY"
-                            SpeechRecognizer.ERROR_SERVER -> "SERVER"
-                            SpeechRecognizer.ERROR_SPEECH_TIMEOUT -> "SPEECH_TIMEOUT"
-                            else -> "UNKNOWN"
-                        }
-                        saveStage("ANDROID_RECOGNIZER_ERROR", "code=$error ($detail)")
+                if (AcousticEchoCanceler.isAvailable()) {
+                    echoCanceler = AcousticEchoCanceler.create(input.audioSessionId)?.apply { enabled = true }
+                }
+                if (NoiseSuppressor.isAvailable()) {
+                    noiseSuppressor = NoiseSuppressor.create(input.audioSessionId)?.apply { enabled = true }
+                }
+                if (AutomaticGainControl.isAvailable()) {
+                    gainControl = AutomaticGainControl.create(input.audioSessionId)?.apply { enabled = true }
+                }
 
-                        if (error == SpeechRecognizer.ERROR_NO_MATCH ||
-                            error == SpeechRecognizer.ERROR_SPEECH_TIMEOUT) {
-                            // No speech match is a normal outcome in continuous listening,
-                            // not a microphone failure. Give the recognizer a short quiet gap.
-                            onStatus("শুনছি...")
-                            scheduleRestart(NO_MATCH_RESTART_DELAY_MS)
-                            return
-                        }
-
-                        onStatus("VOICE INPUT RETRYING...")
-                        if (error != SpeechRecognizer.ERROR_RECOGNIZER_BUSY) {
-                            onError("Android speech recognition error $error: $detail")
-                        }
-                        scheduleRestart()
-                    }
-
-                    override fun onResults(results: Bundle?) {
-                        val text = results
-                            ?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
-                            ?.firstOrNull()
-                            ?.trim()
-                            .orEmpty()
-                        saveStage(if (text.isBlank()) "CALLBACK_RESULTS_EMPTY" else "CALLBACK_RESULTS_RECEIVED")
-                        if (text.isNotBlank() && !muted.get() && running.get()) {
-                            onFinal(text)
-                        }
-                        scheduleRestart()
-                    }
-
-                    override fun onPartialResults(partialResults: Bundle?) {
-                        val text = partialResults
-                            ?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
-                            ?.firstOrNull()
-                            ?.trim()
-                            .orEmpty()
-                        if (text.isNotBlank() && !muted.get() && running.get()) {
-                            saveStage("CALLBACK_PARTIAL_RESULTS")
-                            onPartial(text)
-                        }
-                    }
-
-                    override fun onEvent(eventType: Int, params: Bundle?) {}
-                })
-
-                saveStage("ANDROID_RECOGNIZER_READY")
-                startListeningInternal()
+                input.startRecording()
+                Log.i(TAG, "AudioRecord started; AEC=${echoCanceler?.enabled}, NS=${noiseSuppressor?.enabled}, AGC=${gainControl?.enabled}")
+                status("LISTENING...")
+                captureThread = Thread({ captureLoop(input) }, "JasminAudioCapture").apply {
+                    isDaemon = true
+                    start()
+                }
             } catch (e: Exception) {
                 running.set(false)
-                saveStage("ANDROID_RECOGNIZER_START_FAILED", e.message ?: e.javaClass.simpleName)
-                try { speechRecognizer?.destroy() } catch (_: Exception) {}
-                speechRecognizer = null
+                releaseAudio()
                 throw e
             }
         }
     }
 
-    private fun buildRecognitionIntent(): Intent =
-        Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
-            putExtra(
-                RecognizerIntent.EXTRA_LANGUAGE_MODEL,
-                RecognizerIntent.LANGUAGE_MODEL_FREE_FORM
-            )
-            putExtra(RecognizerIntent.EXTRA_LANGUAGE, "bn-IN")
-            putExtra(RecognizerIntent.EXTRA_LANGUAGE_PREFERENCE, "bn-IN")
-            putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
-            putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 1)
-            putExtra(RecognizerIntent.EXTRA_CALLING_PACKAGE, appContext.packageName)
+    private fun captureLoop(input: AudioRecord) {
+        val frame = ShortArray(FRAME_SAMPLES)
+        val preRoll = ArrayDeque<ShortArray>()
+        var speechFrames = ArrayList<ShortArray>()
+        var inSpeech = false
+        var silenceFrames = 0
+        var noiseFloor = 180.0
 
-            // Allow a little more time for natural pauses before Android closes
-            // the current recognition segment and reports NO_MATCH.
-            putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS, 1800L)
-            putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, 3200L)
-
-            // Android 14+ providers may automatically switch between the
-            // three requested languages when their speech models are installed.
-            if (Build.VERSION.SDK_INT >= 34) {
-                putExtra(EXTRA_ENABLE_LANGUAGE_DETECTION, true)
-                putStringArrayListExtra(
-                    EXTRA_LANGUAGE_DETECTION_ALLOWED_LANGUAGES,
-                    arrayListOf("bn-IN", "en-IN", "hi-IN")
-                )
-                putExtra(EXTRA_ENABLE_LANGUAGE_SWITCH, "balanced")
-                putStringArrayListExtra(
-                    EXTRA_LANGUAGE_SWITCH_ALLOWED_LANGUAGES,
-                    arrayListOf("bn-IN", "en-IN", "hi-IN")
-                )
+        while (running.get()) {
+            if (muted.get()) {
+                try { Thread.sleep(40) } catch (_: InterruptedException) {}
+                continue
             }
-        }
 
-    private fun startListeningInternal() {
-        if (!running.get()) return
-        val recognizer = speechRecognizer ?: return
-        try {
-            restartPending = false
-            recognizer.startListening(buildRecognitionIntent())
-        } catch (e: Exception) {
-            Log.e(TAG, "startListening failed", e)
-            saveStage("ANDROID_START_LISTENING_FAILED", e.message ?: e.javaClass.simpleName)
-            onError(e.message ?: "Could not start Android speech recognition")
-            scheduleRestart()
+            val count = try {
+                input.read(frame, 0, frame.size, AudioRecord.READ_BLOCKING)
+            } catch (e: Exception) {
+                Log.e(TAG, "AudioRecord read failed", e)
+                fail("MIC ERROR: AUDIO_CAPTURE")
+                break
+            }
+            if (count <= 0) {
+                if (count < 0) fail("MIC ERROR: AUDIO_READ_$count")
+                continue
+            }
+
+            val copy = frame.copyOf(count)
+            var sum = 0.0
+            for (i in 0 until count) {
+                val sample = frame[i].toDouble()
+                sum += sample * sample
+            }
+            val rms = sqrt(sum / count)
+            val threshold = maxOf(520.0, noiseFloor * 2.7)
+            val voice = rms > threshold
+
+            if (!inSpeech) {
+                if (!voice) noiseFloor = (noiseFloor * 0.96) + (rms * 0.04)
+                preRoll.addLast(copy)
+                while (preRoll.size > PRE_ROLL_FRAMES) preRoll.removeFirst()
+                if (voice) {
+                    inSpeech = true
+                    silenceFrames = 0
+                    speechFrames = ArrayList()
+                    preRoll.forEach { speechFrames.add(it) }
+                    preRoll.clear()
+                    status("HEARING YOUR VOICE...")
+                }
+            } else {
+                speechFrames.add(copy)
+                if (voice) {
+                    silenceFrames = 0
+                } else {
+                    silenceFrames++
+                }
+
+                val segmentLimit = speechFrames.size >= MAX_SEGMENT_FRAMES
+                if (silenceFrames >= SILENCE_END_FRAMES || segmentLimit) {
+                    val accepted = speechFrames.size >= MIN_SPEECH_FRAMES
+                    val audio = if (accepted) makeWav(speechFrames) else null
+                    inSpeech = false
+                    silenceFrames = 0
+                    speechFrames = ArrayList()
+                    preRoll.clear()
+
+                    if (audio != null && running.get()) {
+                        status("PROCESSING SPEECH...")
+                        val transcript = transcribe(audio)
+                        if (running.get() && !muted.get() && transcript.isNotBlank()) {
+                            mainHandler.post { if (running.get()) onFinal(transcript) }
+                        }
+                        if (running.get()) status("LISTENING...")
+                    } else if (running.get()) {
+                        status("LISTENING...")
+                    }
+                }
+            }
         }
     }
 
-    private fun scheduleRestart(delayMs: Long = RESTART_DELAY_MS) {
-        if (!running.get() || restartPending) return
-        restartPending = true
-        mainHandler.postDelayed({
-            restartPending = false
-            if (running.get()) {
-                // onResults/onError already terminate the previous recognition session.
-                // Calling cancel() here can emit ERROR_CLIENT and schedule a second restart.
-                startListeningInternal()
+    private fun makeWav(frames: List<ShortArray>): ByteArray {
+        val pcmSize = frames.sumOf { it.size } * 2
+        val output = ByteArrayOutputStream(pcmSize + 44)
+        val header = DataOutputStream(output)
+        header.writeBytes("RIFF")
+        writeLeInt(header, 36 + pcmSize)
+        header.writeBytes("WAVE")
+        header.writeBytes("fmt ")
+        writeLeInt(header, 16)
+        writeLeShort(header, 1)
+        writeLeShort(header, 1)
+        writeLeInt(header, SAMPLE_RATE)
+        writeLeInt(header, SAMPLE_RATE * 2)
+        writeLeShort(header, 2)
+        writeLeShort(header, 16)
+        header.writeBytes("data")
+        writeLeInt(header, pcmSize)
+        frames.forEach { samples ->
+            samples.forEach { sample ->
+                header.writeByte(sample.toInt() and 0xff)
+                header.writeByte((sample.toInt() shr 8) and 0xff)
             }
-        }, delayMs)
+        }
+        header.flush()
+        return output.toByteArray()
+    }
+
+    private fun writeLeInt(out: DataOutputStream, value: Int) {
+        out.writeByte(value and 0xff)
+        out.writeByte((value shr 8) and 0xff)
+        out.writeByte((value shr 16) and 0xff)
+        out.writeByte((value shr 24) and 0xff)
+    }
+
+    private fun writeLeShort(out: DataOutputStream, value: Int) {
+        out.writeByte(value and 0xff)
+        out.writeByte((value shr 8) and 0xff)
+    }
+
+    private fun transcribe(wav: ByteArray): String {
+        var connection: HttpURLConnection? = null
+        return try {
+            val url = URL("${BuildConfig.JASMIN_API_BASE_URL.trimEnd('/')}/api/stt")
+            val conn = (url.openConnection() as HttpURLConnection).apply {
+                connection = this
+                requestMethod = "POST"
+                connectTimeout = 15000
+                readTimeout = 25000
+                doOutput = true
+                setRequestProperty("Content-Type", "application/octet-stream")
+                setRequestProperty("Accept", "application/json")
+            }
+            conn.outputStream.use { it.write(wav) }
+            val code = conn.responseCode
+            val body = (if (code in 200..299) conn.inputStream else conn.errorStream)
+                ?.bufferedReader()
+                ?.use { it.readText() }
+                .orEmpty()
+            if (code !in 200..299) {
+                Log.w(TAG, "STT HTTP $code: $body")
+                fail("VOICE SERVICE ERROR: HTTP $code")
+                ""
+            } else {
+                val json = JSONObject(body)
+                json.optString("transcript").trim()
+            }
+        } catch (e: Exception) {
+            Log.e(TAG, "STT request failed", e)
+            fail("VOICE NETWORK ERROR")
+            ""
+        } finally {
+            connection?.disconnect()
+        }
     }
 
     fun setMuted(value: Boolean) {
         muted.set(value)
-        Log.i(TAG, "Microphone input muted=$value")
+        Log.i(TAG, "Microphone muted=$value")
+        if (!value) status("LISTENING...")
     }
 
     fun stop() {
-        running.set(false)
-        restartPending = false
-        mainHandler.removeCallbacksAndMessages(null)
-        val recognizer = speechRecognizer
-        speechRecognizer = null
-        if (Looper.myLooper() == Looper.getMainLooper()) {
-            try { recognizer?.cancel() } catch (_: Exception) {}
-            try { recognizer?.destroy() } catch (_: Exception) {}
-        } else {
-            mainHandler.post {
-                try { recognizer?.cancel() } catch (_: Exception) {}
-                try { recognizer?.destroy() } catch (_: Exception) {}
-            }
+        if (!running.getAndSet(false)) return
+        captureThread?.interrupt()
+        try { recorder?.stop() } catch (_: Exception) {}
+        releaseAudio()
+    }
+
+    private fun releaseAudio() {
+        try { echoCanceler?.release() } catch (_: Exception) {}
+        try { noiseSuppressor?.release() } catch (_: Exception) {}
+        try { gainControl?.release() } catch (_: Exception) {}
+        echoCanceler = null
+        noiseSuppressor = null
+        gainControl = null
+        try { recorder?.release() } catch (_: Exception) {}
+        recorder = null
+        val audioManager = appContext.getSystemService(Context.AUDIO_SERVICE) as android.media.AudioManager
+        originalAudioMode?.let { audioManager.mode = it }
+        originalSpeakerphone?.let {
+            @Suppress("DEPRECATION")
+            run { audioManager.isSpeakerphoneOn = it }
         }
-        // Preserve the last diagnostic stage so MainActivity can show it
-        // after the app is reopened. MainActivity clears it after displaying.
+        originalAudioMode = null
+        originalSpeakerphone = null
+        captureThread = null
     }
 }
