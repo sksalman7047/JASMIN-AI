@@ -145,7 +145,8 @@ private object JasminKeyVault {
 internal fun ProfileMemoryScreen(
     voiceEnabled: Boolean,
     onVoiceToggle: () -> Unit,
-    status: String
+    status: String,
+    onMemorySaved: (String) -> Unit
 ) {
     val context = LocalContext.current
     val user = FirebaseAuth.getInstance().currentUser
@@ -161,6 +162,7 @@ internal fun ProfileMemoryScreen(
     var apiKey by remember { mutableStateOf("") }
     var showApiKey by remember { mutableStateOf(false) }
     var backupPassword by remember { mutableStateOf("") }
+    var confirmBackupPassword by remember { mutableStateOf("") }
     var showPassword by remember { mutableStateOf(false) }
     var memoryText by remember { mutableStateOf("") }
     var profilePhoto by remember { mutableStateOf(user?.photoUrl?.toString().orEmpty()) }
@@ -208,6 +210,10 @@ internal fun ProfileMemoryScreen(
             message = "Backup Password must be at least 8 characters."
             return
         }
+        if (apiKey.isNotBlank() && backupPassword != confirmBackupPassword) {
+            message = "Backup Passwords do not match."
+            return
+        }
         val doc = userDoc ?: run { message = "Google account is not available."; return }
         busy = true
         message = "Saving securely..."
@@ -231,6 +237,7 @@ internal fun ProfileMemoryScreen(
         )
         doc.set(profile, SetOptions.merge())
             .addOnSuccessListener {
+                onMemorySaved(memoryText)
                 if (apiKey.isBlank()) {
                     busy = false
                     message = "Profile and memory saved to your account."
@@ -243,6 +250,7 @@ internal fun ProfileMemoryScreen(
                                 busy = false
                                 hasCloudBackup = true
                                 backupPassword = ""
+                                confirmBackupPassword = ""
                                 message = "Profile saved. API Key encrypted on this phone and backed up to your account."
                             }
                             .addOnFailureListener { error ->
@@ -365,6 +373,14 @@ internal fun ProfileMemoryScreen(
                     singleLine = true,
                     visualTransformation = if (showPassword) VisualTransformation.None else PasswordVisualTransformation(),
                     trailingIcon = { TextButton(onClick = { showPassword = !showPassword }) { Text(if (showPassword) "Hide" else "Show") } }
+                )
+                OutlinedTextField(
+                    value = confirmBackupPassword,
+                    onValueChange = { confirmBackupPassword = it },
+                    label = { Text("Confirm Backup Password") },
+                    modifier = Modifier.fillMaxWidth(),
+                    singleLine = true,
+                    visualTransformation = PasswordVisualTransformation()
                 )
                 Text("The password is never saved. You need it to restore the encrypted backup. This saved key is not yet connected to replace the backend AI key.", color = ProfileMuted, fontSize = 11.sp)
                 Text(
