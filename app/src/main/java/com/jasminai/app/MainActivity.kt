@@ -1761,3 +1761,226 @@ private suspend fun speakRequest(
     }
 }
 
+@Composable
+private fun JasminAuthGate(
+    content: @Composable () -> Unit
+) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+
+    var currentUser by remember {
+        mutableStateOf(FirebaseAuth.getInstance().currentUser)
+    }
+
+    var loading by remember { mutableStateOf(false) }
+    var errorMessage by remember { mutableStateOf("") }
+
+    if (currentUser != null) {
+        content()
+    } else {
+        MaterialTheme(
+            colorScheme = darkColorScheme(
+                primary = Cyan,
+                background = Dark,
+                surface = Panel
+            )
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(Dark)
+                    .padding(25.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.Center
+            ) {
+                Text(
+                    "✿",
+                    color = Cyan,
+                    fontSize = 75.sp
+                )
+
+                Spacer(Modifier.height(15.dp))
+
+                Text(
+                    "JASMIN AI",
+                    color = Color.White,
+                    fontSize = 27.sp,
+                    fontWeight = FontWeight.Bold
+                )
+
+                Text(
+                    "YOUR PERSONAL AI ASSISTANT",
+                    color = Muted,
+                    fontSize = 10.sp,
+                    letterSpacing = 2.sp
+                )
+
+                Spacer(Modifier.height(35.dp))
+
+                Text(
+                    "Welcome to Jasmin",
+                    color = Color.White,
+                    fontSize = 21.sp,
+                    fontWeight = FontWeight.SemiBold
+                )
+
+                Spacer(Modifier.height(8.dp))
+
+                Text(
+                    "Sign in to save your profile and memory.",
+                    color = Muted,
+                    fontSize = 13.sp,
+                    textAlign = TextAlign.Center
+                )
+
+                Spacer(Modifier.height(25.dp))
+
+                Button(
+                    onClick = {
+                        if (loading) return@Button
+
+                        scope.launch {
+                            loading = true
+                            errorMessage = ""
+
+                            try {
+                                val credentialManager =
+                                    CredentialManager.create(context)
+
+                                val googleOption =
+                                    GetGoogleIdOption.Builder()
+                                        .setFilterByAuthorizedAccounts(false)
+                                        .setServerClientId(
+                                            context.getString(
+                                                R.string.default_web_client_id
+                                            )
+                                        )
+                                        .setAutoSelectEnabled(false)
+                                        .build()
+
+                                val request =
+                                    GetCredentialRequest.Builder()
+                                        .addCredentialOption(googleOption)
+                                        .build()
+
+                                val result =
+                                    credentialManager.getCredential(
+                                        context = context,
+                                        request = request
+                                    )
+
+                                val credential = result.credential
+
+                                if (
+                                    credential !is CustomCredential ||
+                                    credential.type !=
+                                    GoogleIdTokenCredential
+                                        .TYPE_GOOGLE_ID_TOKEN_CREDENTIAL
+                                ) {
+                                    error("Google account credential not received.")
+                                }
+
+                                val googleCredential =
+                                    GoogleIdTokenCredential.createFrom(
+                                        credential.data
+                                    )
+
+                                val firebaseCredential =
+                                    GoogleAuthProvider.getCredential(
+                                        googleCredential.idToken,
+                                        null
+                                    )
+
+                                val authResult =
+                                    FirebaseAuth.getInstance()
+                                        .signInWithCredential(
+                                            firebaseCredential
+                                        )
+                                        .awaitTask()
+
+                                val signedInUser =
+                                    authResult.user
+                                        ?: error("Account login failed.")
+
+                                FirebaseFirestore.getInstance()
+                                    .collection("users")
+                                    .document(signedInUser.uid)
+                                    .set(
+                                        mapOf(
+                                            "uid" to signedInUser.uid,
+                                            "displayName" to
+                                                (signedInUser.displayName ?: ""),
+                                            "email" to
+                                                (signedInUser.email ?: ""),
+                                            "photoUrl" to
+                                                (signedInUser.photoUrl?.toString() ?: ""),
+                                            "updatedAt" to
+                                                FieldValue.serverTimestamp()
+                                        ),
+                                        SetOptions.merge()
+                                    )
+                                    .awaitTask()
+
+                                currentUser = signedInUser
+
+                            } catch (e: Exception) {
+                                errorMessage =
+                                    e.message ?: "Google login failed."
+                            } finally {
+                                loading = false
+                            }
+                        }
+                    },
+                    enabled = !loading,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(55.dp),
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = Color(0xFF167DB5)
+                    ),
+                    shape = RoundedCornerShape(15.dp)
+                ) {
+                    if (loading) {
+                        CircularProgressIndicator(
+                            color = Color.White,
+                            modifier = Modifier.size(22.dp),
+                            strokeWidth = 2.dp
+                        )
+                    } else {
+                        Text(
+                            "Continue with Google",
+                            color = Color.White,
+                            fontSize = 15.sp
+                        )
+                    }
+                }
+
+                if (errorMessage.isNotBlank()) {
+                    Spacer(Modifier.height(15.dp))
+
+                    Text(
+                        errorMessage,
+                        color = Color(0xFFFF7777),
+                        fontSize = 12.sp,
+                        textAlign = TextAlign.Center
+                    )
+                }
+            }
+        }
+    }
+}
+
+private suspend fun <T> com.google.android.gms.tasks.Task<T>.awaitTask(): T =
+    suspendCancellableCoroutine { continuation ->
+        addOnCompleteListener { task ->
+            if (task.isSuccessful) {
+                continuation.resume(task.result)
+            } else {
+                continuation.resumeWithException(
+                    task.exception
+                        ?: IllegalStateException("Firebase operation failed.")
+                )
+            }
+        }
+    }
+
