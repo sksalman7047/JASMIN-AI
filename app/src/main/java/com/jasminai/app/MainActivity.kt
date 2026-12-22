@@ -45,7 +45,7 @@ import java.util.Locale
 import java.util.UUID
 import android.app.Activity
 import androidx.credentials.CredentialManager
-import androidx.credentials.GetCredentialRequest
+import androidx.credentials.GetSignInWithGoogleOption
 import androidx.credentials.CustomCredential
 import com.google.android.libraries.identity.googleid.GetGoogleIdOption
 import com.google.android.libraries.identity.googleid.GoogleIdTokenCredential
