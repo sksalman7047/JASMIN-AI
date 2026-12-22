@@ -117,12 +117,12 @@ app.post("/api/tts", async (req, res) => {
 
     const audioResponse = await sarvam.textToSpeech.convert({
       text,
-      languageCode,
+      language_code: languageCode,
       model: process.env.SARVAM_TTS_MODEL || "bulbul:v3",
       speaker: process.env.SARVAM_TTS_SPEAKER || "roopa",
       pace: 0.95,
       pitch: 0.1,
-      outputAudioCodec: "mp3"
+      output_audio_codec: "mp3"
     });
 
     const encodedAudio = audioResponse?.audios?.[0];
