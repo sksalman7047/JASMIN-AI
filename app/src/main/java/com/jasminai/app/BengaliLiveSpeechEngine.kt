@@ -2,6 +2,7 @@ package com.jasminai.app
 
 import android.content.Context
 import android.media.AudioFormat
+import android.media.AudioManager
 import android.media.AudioRecord
 import android.media.MediaRecorder
 import android.media.audiofx.AcousticEchoCanceler
@@ -52,6 +53,8 @@ class BengaliLiveSpeechEngine(
     @Volatile private var worker: Thread? = null
     @Volatile private var echoCanceler: AcousticEchoCanceler? = null
     @Volatile private var noiseSuppressor: NoiseSuppressor? = null
+    private val audioManager = appContext.getSystemService(Context.AUDIO_SERVICE) as AudioManager
+    private var previousAudioMode: Int = AudioManager.MODE_NORMAL
 
     suspend fun start() {
         withContext(Dispatchers.IO) {
@@ -127,7 +130,14 @@ class BengaliLiveSpeechEngine(
                         out.mkdirs()
                     } else {
                         out.parentFile?.mkdirs()
-                        FileOutputStream(out).use { output -> tar.copyTo(output) }
+                        FileOutputStream(out).use { output ->
+                            val buffer = ByteArray(8192)
+                            while (true) {
+                                val count = tar.read(buffer)
+                                if (count < 0) break
+                                output.write(buffer, 0, count)
+                            }
+                        }
                     }
                 }
             }
@@ -165,6 +175,8 @@ class BengaliLiveSpeechEngine(
         }
 
         try {
+            previousAudioMode = audioManager.mode
+            audioManager.mode = AudioManager.MODE_IN_COMMUNICATION
             if (AcousticEchoCanceler.isAvailable()) {
                 echoCanceler = AcousticEchoCanceler.create(record.audioSessionId)?.apply {
                     enabled = true
@@ -234,6 +246,7 @@ class BengaliLiveSpeechEngine(
         echoCanceler = null
         noiseSuppressor?.release()
         noiseSuppressor = null
+        try { audioManager.mode = previousAudioMode } catch (_: Exception) {}
         recognizer?.release()
         recognizer = null
         worker = null
