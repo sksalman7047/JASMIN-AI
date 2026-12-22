@@ -21,6 +21,8 @@
     <application
         android:theme="@android:style/Theme.Material.NoActionBar"
         android:label="JASMIN AI"
+        android:icon="@drawable/jasmin_launcher"
+        android:roundIcon="@drawable/jasmin_launcher"
         android:usesCleartextTraffic="false">
 
         <receiver
