@@ -617,32 +617,54 @@ private fun JasminScreen(
 
                 override fun onError(error: Int) {
                     listening = false
-                    jasminState = JasminState.ERROR
-                    status = "VOICE INPUT ERROR"
+                    Log.w("JASMIN_VOICE", "SpeechRecognizer error code=$error")
 
-                    speechRecognizerError = when (error) {
-                        SpeechRecognizer.ERROR_AUDIO -> "Audio recording error."
-                        SpeechRecognizer.ERROR_CLIENT -> "Speech recognition cancelled."
-                        SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS ->
-                            "Microphone permission is missing."
-                        SpeechRecognizer.ERROR_NETWORK ->
-                            "Network error. Check your internet."
-                        SpeechRecognizer.ERROR_NETWORK_TIMEOUT ->
-                            "Network timeout. Try again."
-                        SpeechRecognizer.ERROR_NO_MATCH ->
-                            "I couldn't understand. Please try again."
-                        SpeechRecognizer.ERROR_RECOGNIZER_BUSY ->
-                            "Speech service is busy. Retrying..."
-                        SpeechRecognizer.ERROR_SPEECH_TIMEOUT ->
-                            "No speech detected. Listening again..."
-                        else -> "Speech recognition failed. Retrying..."
-                    }
+                    when (error) {
+                        SpeechRecognizer.ERROR_NO_MATCH,
+                        SpeechRecognizer.ERROR_SPEECH_TIMEOUT,
+                        SpeechRecognizer.ERROR_RECOGNIZER_BUSY -> {
+                            // These are recoverable interruptions, not fatal microphone errors.
+                            speechRecognizerError = ""
+                            if (continuousVoiceMode) {
+                                status = "LISTENING..."
+                                jasminState = JasminState.LISTENING
+                                restartContinuousListening()
+                            } else {
+                                status = "READY TO ASSIST"
+                                jasminState = JasminState.IDLE
+                            }
+                        }
 
-                    if (continuousVoiceMode &&
-                        error != SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS &&
-                        error != SpeechRecognizer.ERROR_CLIENT
-                    ) {
-                        restartContinuousListening()
+                        SpeechRecognizer.ERROR_CLIENT -> {
+                            // cancel()/stopListening() can produce this callback intentionally.
+                            // Do not restart here; the caller owns the next listening session.
+                            speechRecognizerError = ""
+                            if (continuousVoiceMode && !busy) {
+                                status = "LISTENING..."
+                                jasminState = JasminState.LISTENING
+                            } else {
+                                status = "READY TO ASSIST"
+                                jasminState = JasminState.IDLE
+                            }
+                        }
+
+                        SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS -> {
+                            speechRecognizerError = "Microphone permission is missing."
+                            status = "MICROPHONE PERMISSION REQUIRED"
+                            jasminState = JasminState.ERROR
+                        }
+
+                        else -> {
+                            speechRecognizerError = when (error) {
+                                SpeechRecognizer.ERROR_AUDIO -> "Audio recording error."
+                                SpeechRecognizer.ERROR_NETWORK -> "Network error. Check your internet."
+                                SpeechRecognizer.ERROR_NETWORK_TIMEOUT -> "Network timeout. Retrying..."
+                                else -> "Speech recognition failed (code $error). Retrying..."
+                            }
+                            status = "RECONNECTING MICROPHONE..."
+                            jasminState = JasminState.LISTENING
+                            if (continuousVoiceMode) restartContinuousListening()
+                        }
                     }
                 }
 
