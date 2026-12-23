@@ -154,7 +154,7 @@ class BengaliLiveSpeechEngine(
                 run { audioManager.isSpeakerphoneOn = true }
 
                 val input = AudioRecord(
-                    MediaRecorder.AudioSource.VOICE_RECOGNITION,
+                    MediaRecorder.AudioSource.VOICE_COMMUNICATION,
                     SAMPLE_RATE,
                     AudioFormat.CHANNEL_IN_MONO,
                     AudioFormat.ENCODING_PCM_16BIT,
