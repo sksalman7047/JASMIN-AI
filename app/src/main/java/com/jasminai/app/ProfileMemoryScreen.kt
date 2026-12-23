@@ -48,6 +48,30 @@ import javax.crypto.spec.PBEKeySpec
 import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
 
+private suspend fun validateGeminiApiKey(apiKey: String): String? = withContext(Dispatchers.IO) {
+    var connection: HttpURLConnection? = null
+    try {
+        val conn = URL("https://jasmin-ai-backend.onrender.com/api/validate-gemini-key").openConnection() as HttpURLConnection
+        connection = conn
+        conn.requestMethod = "POST"
+        conn.connectTimeout = 12000
+        conn.readTimeout = 25000
+        conn.doOutput = true
+        conn.setRequestProperty("Content-Type", "application/json")
+        val payload = org.json.JSONObject().put("apiKey", apiKey).toString().toByteArray(Charsets.UTF_8)
+        conn.outputStream.use { it.write(payload) }
+        val code = conn.responseCode
+        val stream = if (code in 200..299) conn.inputStream else conn.errorStream
+        val body = stream?.bufferedReader()?.use { it.readText() }.orEmpty()
+        if (code in 200..299 && org.json.JSONObject(body).optBoolean("valid", false)) null
+        else {
+            val detail = try { org.json.JSONObject(body).optString("error") } catch (_: Exception) { "" }
+            detail.ifBlank { "Google API Key যাচাই করা যায়নি। Key-টি আবার পরীক্ষা করো।" }
+        }
+    } catch (e: Exception) {
+        "API Key যাচাই করতে পারিনি: ${e.message ?: "Backend connection failed"}"
+    } finally { connection?.disconnect() }
+}
 private val ProfileCyan = Color(0xFFE2E6EB)
 private val ProfileMuted = Color(0xFFA2A9B1)
 private val ProfilePanel = Color(0xFF24282E)
