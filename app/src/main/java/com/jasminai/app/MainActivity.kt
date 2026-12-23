@@ -1119,10 +1119,12 @@ private fun JasminScreen(
                 )
                 .statusBarsPadding()
         ) {
-            Header(
-                onProfile = { selectedTab = "Profile" },
-                onSettings = { selectedTab = "Permissions" }
-            )
+            if (voiceOnlyMode || selectedTab != "Home") {
+                Header(
+                    onProfile = { selectedTab = "Home" },
+                    onSettings = { selectedTab = "Permissions" }
+                )
+            }
 
             Box(
                 modifier = Modifier
@@ -1158,7 +1160,18 @@ private fun JasminScreen(
                         onMic = { startListening() },
                         onVoiceToggle = { voiceEnabled = !voiceEnabled },
                         onChat = { selectedTab = "Chat" },
-                        onSettings = { selectedTab = "Permissions" },
+                        onProfile = { selectedTab = "Profile" },
+                        onMenuAction = { action ->
+                            when (action) {
+                                "Chat" -> selectedTab = "Chat"
+                                "Explore" -> selectedTab = "Explore"
+                                "Permissions" -> selectedTab = "Permissions"
+                                "Camera" -> {
+                                    try { context.startActivity(Intent(android.provider.MediaStore.ACTION_IMAGE_CAPTURE)) }
+                                    catch (_: Exception) { status = "CAMERA APP NOT AVAILABLE" }
+                                }
+                            }
+                        },
                         onCamera = {
                             try {
                                 context.startActivity(Intent(android.provider.MediaStore.ACTION_IMAGE_CAPTURE))
@@ -1230,7 +1243,7 @@ private fun JasminScreen(
             }
 
 
-            if (!voiceOnlyMode) {
+            if (!voiceOnlyMode && selectedTab != "Home") {
                 BottomNavigation(
                     selected = selectedTab,
                     onSelect = { selectedTab = it }
@@ -1421,136 +1434,107 @@ private fun VoiceOnlyScreen(
 private fun HomeScreen(
     status: String,
     state: JasminState,
-    voiceEnabled: Boolean,
-    wakeListening: Boolean,
-    onWakeToggle: () -> Unit,
     onMic: () -> Unit,
-    onVoiceToggle: () -> Unit,
-    onChat: () -> Unit,
-    onSettings: () -> Unit,
-    onCamera: () -> Unit,
-    onQuickAction: (String) -> Unit
+    onProfile: () -> Unit,
+    onMenuAction: (String) -> Unit
 ) {
-    val context = LocalContext.current
+    var menuExpanded by remember { mutableStateOf(false) }
     Column(
         modifier = Modifier
             .fillMaxSize()
             .background(
                 Brush.verticalGradient(
-                    listOf(Color(0xFF080B10), Color(0xFF030507), Color(0xFF000000))
+                    listOf(Color(0xFF202329), Color(0xFF111419), Color(0xFF050608), Color.Black)
                 )
             )
-            .padding(horizontal = 18.dp),
+            .padding(horizontal = 24.dp),
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
-        Spacer(Modifier.height(10.dp))
+        Spacer(Modifier.height(14.dp))
+        Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+            Row(
+                Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Box(
+                    Modifier.size(44.dp).clip(CircleShape)
+                        .background(Brush.radialGradient(listOf(Color(0xFF444950), Color(0xFF171A1F))))
+                        .border(1.dp, Color(0xFF69717A), CircleShape)
+                        .clickable(onClick = onProfile),
+                    contentAlignment = Alignment.Center
+                ) { Text("♙", color = Color(0xFFE5E9ED), fontSize = 23.sp) }
 
-        Row(
-            Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Column(horizontalAlignment = Alignment.Start) {
-                Text("YOUR AI COMPANION", color = Color(0xFF87919B), fontSize = 8.sp, letterSpacing = 2.sp)
-                Text("JASMIN AI", color = Color(0xFFF0F3F6), fontSize = 16.sp, fontWeight = FontWeight.SemiBold, letterSpacing = 2.sp)
+                Box {
+                    Box(
+                        Modifier.size(44.dp).clip(CircleShape)
+                            .background(Brush.radialGradient(listOf(Color(0xFF444950), Color(0xFF171A1F))))
+                            .border(1.dp, Color(0xFF69717A), CircleShape)
+                            .clickable { menuExpanded = true },
+                        contentAlignment = Alignment.Center
+                    ) { Text("⋮", color = Color(0xFFE5E9ED), fontSize = 26.sp) }
+                    DropdownMenu(
+                        expanded = menuExpanded,
+                        onDismissRequest = { menuExpanded = false },
+                        modifier = Modifier.background(Color(0xFF20242A))
+                    ) {
+                        listOf("Chat", "Explore", "Permissions", "Camera").forEach { item ->
+                            DropdownMenuItem(
+                                text = { Text(item, color = Color(0xFFE8EDF2)) },
+                                onClick = {
+                                    menuExpanded = false
+                                    onMenuAction(item)
+                                }
+                            )
+                        }
+                    }
+                }
             }
-            Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
-                OrbControlButton(
-                    icon = if (voiceEnabled) "◖))" else "×",
-                    label = if (voiceEnabled) "VOICE ON" else "VOICE OFF",
-                    active = voiceEnabled,
-                    onClick = onVoiceToggle
-                )
-                OrbControlButton(
-                    icon = "⋮",
-                    label = "SETTINGS",
-                    active = false,
-                    onClick = onSettings
-                )
+            Box(
+                Modifier.clip(RoundedCornerShape(24.dp))
+                    .background(Brush.verticalGradient(listOf(Color(0xFF333840), Color(0xFF171A1F))))
+                    .border(1.dp, Color(0xFF5A626C), RoundedCornerShape(24.dp))
+                    .padding(horizontal = 24.dp, vertical = 9.dp),
+                contentAlignment = Alignment.Center
+            ) {
+                Text("JASMIN", color = Color(0xFFE6E9ED), fontSize = 13.sp, letterSpacing = 2.sp)
             }
         }
 
-        Spacer(Modifier.weight(0.12f))
-
         Box(
-            Modifier
-                .fillMaxWidth()
-                .weight(1f),
+            Modifier.weight(1f).fillMaxWidth(),
             contentAlignment = Alignment.Center
         ) {
-            AiCore(state = state, coreSize = 286.dp)
+            AiCore(state = state, coreSize = 310.dp)
         }
 
         Text(
             when (state) {
-                JasminState.LISTENING -> "I'M LISTENING"
-                JasminState.THINKING -> "THINKING"
-                JasminState.SPEAKING -> "SPEAKING"
-                JasminState.ERROR -> "VOICE ERROR"
-                else -> if (wakeListening) "HEY JASMIN IS ACTIVE" else "TAP TO TALK TO JASMIN"
+                JasminState.LISTENING -> "Listening..."
+                JasminState.THINKING -> "Thinking..."
+                JasminState.SPEAKING -> "Speaking..."
+                JasminState.ERROR -> "Something went wrong"
+                else -> "Tap the mic to start"
             },
-            color = if (state == JasminState.ERROR) Color(0xFFFF7885) else Color(0xFFBEC5CC),
-            fontSize = 10.sp,
-            letterSpacing = 2.1.sp
+            color = Color(0xFFD8DCE1),
+            fontSize = 14.sp,
+            letterSpacing = 0.4.sp
         )
-
-        Spacer(Modifier.height(12.dp))
-        JasminWaveform(active = state == JasminState.LISTENING || state == JasminState.SPEAKING, speaking = state == JasminState.SPEAKING)
-        Spacer(Modifier.height(20.dp))
-
-        Row(
-            Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.Center,
-            verticalAlignment = Alignment.CenterVertically
+        Spacer(Modifier.height(24.dp))
+        Box(
+            Modifier.size(82.dp).clip(CircleShape)
+                .background(Brush.radialGradient(listOf(Color(0xFF3B4048), Color(0xFF171A1F))))
+                .border(1.dp, Color(0xFF626A73), CircleShape)
+                .clickable(enabled = state != JasminState.THINKING && state != JasminState.SPEAKING, onClick = onMic),
+            contentAlignment = Alignment.Center
         ) {
-            OrbControlButton(
-                icon = "▣",
-                label = "CAMERA",
-                active = false,
-                onClick = onCamera
-            )
-            Spacer(Modifier.width(28.dp))
-            Box(
-                Modifier
-                    .size(76.dp)
-                    .clip(CircleShape)
-                    .background(Brush.radialGradient(listOf(Color(0xFFF2F4F6), Color(0xFF9CA6B0), Color(0xFF323A43))))
-                    .border(2.dp, Color(0xFFE2E7EC).copy(alpha = 0.75f), CircleShape)
-                    .clickable(enabled = state != JasminState.THINKING && state != JasminState.SPEAKING, onClick = onMic),
-                contentAlignment = Alignment.Center
-            ) {
-                Text(if (state == JasminState.LISTENING) "■" else "✦", color = Color(0xFF111820), fontSize = 27.sp)
-            }
-            Spacer(Modifier.width(28.dp))
-            OrbControlButton(
-                icon = "⌕",
-                label = "CHAT",
-                active = false,
-                onClick = onChat
+            Text(
+                if (state == JasminState.LISTENING) "Ⅱ" else "♩",
+                color = Color(0xFFCFD4DA),
+                fontSize = 30.sp
             )
         }
-
-        Spacer(Modifier.height(20.dp))
-
-        Row(
-            Modifier
-                .clip(RoundedCornerShape(22.dp))
-                .background(Color(0xFF15191E))
-                .border(1.dp, Color(0xFF353D45), RoundedCornerShape(22.dp))
-                .clickable(onClick = onWakeToggle)
-                .padding(horizontal = 17.dp, vertical = 10.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Box(Modifier.size(7.dp).clip(CircleShape).background(if (wakeListening) Color(0xFF45D6AE) else Color(0xFF747D86)))
-            Spacer(Modifier.width(9.dp))
-            Text(if (wakeListening) "HEY JASMIN  •  ON" else "HEY JASMIN  •  OFF", color = Color(0xFFD7DDE3), fontSize = 9.sp, letterSpacing = 1.3.sp)
-            Spacer(Modifier.width(9.dp))
-            Text(if (wakeListening) "TURN OFF" else "TURN ON", color = Color(0xFF9ADBD2), fontSize = 8.sp, fontWeight = FontWeight.Bold)
-        }
-
-        Spacer(Modifier.height(10.dp))
-        Text(status, color = Color(0xFF737D87), fontSize = 8.sp, letterSpacing = 1.sp, maxLines = 1)
-        Spacer(Modifier.weight(0.14f))
+        Spacer(Modifier.weight(0.24f))
     }
 }
 
