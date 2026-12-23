@@ -604,6 +604,8 @@ private fun JasminScreen(
             val normalizedDigits = message.map { ch -> when (ch) { '০' -> '0'; '১' -> '1'; '২' -> '2'; '৩' -> '3'; '৪' -> '4'; '৫' -> '5'; '৬' -> '6'; '৭' -> '7'; '৮' -> '8'; '৯' -> '9'; else -> ch } }.joinToString("")
             val alarmMatch = Regex("""(?:set an alarm|set alarm|alarm|অ্যালার্ম|এলার্ম)\s*(?:for|at|দাও|দিয়ে দাও)?\s*(\d{1,2})(?::(\d{2}))?\s*(am|pm)?""", RegexOption.IGNORE_CASE).find(normalizedDigits)
 
+            var streamedVoiceUsed = false
+            var streamedVoiceResult: VoiceStreamResult? = null
             val answer = when {
                 callMatch != null && !callAssistantEnabled -> "Call Assistant বন্ধ আছে। Three dots থেকে এটি চালু করো।"
 
@@ -849,7 +851,29 @@ private fun JasminScreen(
                     if (JasminNotificationListenerService.performMediaAction(context, "previous")) "Went to the previous track." else "No active media session was available."
                 }
 
-                else -> chatRequest(message, conversationHistory.dropLast(1), savedMemory)
+                else -> if (voiceEnabled) {
+                    streamedVoiceUsed = true
+                    val result = streamVoiceReply(
+                        message,
+                        conversationHistory.dropLast(1),
+                        savedMemory,
+                        playbackController
+                    ) { partial ->
+                        currentAssistantSpeech = partial
+                        lastAssistantSpeech = partial
+                        if (partial.isNotBlank()) {
+                            speaking = true
+                            status = "JASMIN IS SPEAKING"
+                            jasminState = JasminState.SPEAKING
+                        }
+                    }
+                    streamedVoiceResult = result
+                    when {
+                        result.error == "__INTERRUPTED__" -> result.text
+                        result.error != null -> "Connection error: " + result.error
+                        else -> result.text
+                    }
+                } else chatRequest(message, conversationHistory.dropLast(1), savedMemory)
             }
 
             conversationHistory.add(ChatLine(false, answer))
@@ -874,7 +898,11 @@ private fun JasminScreen(
                 currentAssistantSpeech = answer
                 lastAssistantSpeech = answer
                 assistantSpeechFinishedAt = 0L
-                val error = speakRequest(context, answer, playbackController)
+                val error = if (streamedVoiceUsed) {
+                    streamedVoiceResult?.error
+                } else {
+                    speakRequest(context, answer, playbackController)
+                }
                 Log.i("JASMIN_TIMING", "TTS playback finished after ${SystemClock.elapsedRealtime() - ttsStartedAt}ms")
 
                 speaking = false
