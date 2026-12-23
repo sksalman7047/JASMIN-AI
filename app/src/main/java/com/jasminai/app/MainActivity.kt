@@ -742,6 +742,8 @@ private fun JasminScreen(
                     JasminLiveMicService.EVENT_STATUS -> {
                         val message = intent.getStringExtra(JasminLiveMicService.EXTRA_TEXT).orEmpty()
                         status = message
+                        if (message == "MICROPHONE MUTED") microphoneMuted = true
+                        else if (message.equals("LISTENING...", true)) microphoneMuted = false
                         if (message.equals("LISTENING...", true) || message.startsWith("HEARING YOUR VOICE")) {
                             listening = true; liveMicActive = true; jasminState = JasminState.LISTENING
                         } else if (message.startsWith("MIC ERROR") || message.startsWith("VOICE ERROR")) {
