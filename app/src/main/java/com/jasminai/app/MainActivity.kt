@@ -12,6 +12,9 @@ import android.os.Build
 import android.content.pm.PackageManager
 import android.os.Bundle
 import android.os.SystemClock
+import android.provider.Settings
+import android.net.Uri
+import android.os.PowerManager
 import android.util.Log
 import android.speech.RecognitionListener
 import android.speech.RecognizerIntent
@@ -1094,6 +1097,8 @@ private fun JasminScreen(
                         status = status,
                         onMemorySaved = { savedMemory = it }
                     )
+
+                    "Permissions" -> PermissionDashboard()
                 }
             }
 
@@ -1985,6 +1990,79 @@ private fun ProfileScreen(
     )
 }
 
+
+@Composable
+private fun PermissionDashboard() {
+    val context = LocalContext.current
+    var refreshKey by remember { mutableIntStateOf(0) }
+    val requestPermissions = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { refreshKey++ }
+    fun openSettings(action: String, packageSpecific: Boolean = false) {
+        try {
+            val intent = if (packageSpecific) Intent(action, Uri.parse("package:${context.packageName}")) else Intent(action)
+            context.startActivity(intent)
+        } catch (_: Exception) {
+            try { context.startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:${context.packageName}"))) } catch (_: Exception) { }
+        }
+    }
+    val overlay = Build.VERSION.SDK_INT < 23 || Settings.canDrawOverlays(context)
+    val mic = ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
+    val notifications = Build.VERSION.SDK_INT < 33 || ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED
+    val power = (context.getSystemService(Context.POWER_SERVICE) as PowerManager).isIgnoringBatteryOptimizations(context.packageName)
+    val accessibility = try { val enabled = Settings.Secure.getString(context.contentResolver, Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES).orEmpty(); enabled.contains(context.packageName, true) && enabled.contains("JasminAccessibilityService") } catch (_: Exception) { false }
+    val notificationAccess = try { Settings.Secure.getString(context.contentResolver, "enabled_notification_listeners").orEmpty().contains(context.packageName, true) } catch (_: Exception) { false }
+    val phone = ContextCompat.checkSelfPermission(context, Manifest.permission.READ_PHONE_STATE) == PackageManager.PERMISSION_GRANTED
+    val contacts = ContextCompat.checkSelfPermission(context, Manifest.permission.READ_CONTACTS) == PackageManager.PERMISSION_GRANTED
+    val alarms = Build.VERSION.SDK_INT < 31 || (context.getSystemService(Context.ALARM_SERVICE) as android.app.AlarmManager).canScheduleExactAlarms()
+    val items = listOf(
+        Triple("Display over other apps", "Needed for the floating Jasmin bubble.", overlay),
+        Triple("Microphone", "Needed to hear your voice and wake word.", mic),
+        Triple("Notifications", "Needed for assistant alerts and reminders.", notifications),
+        Triple("Battery unrestricted", "Helps background listening run more reliably.", power),
+        Triple("Accessibility", "Allows screen reading and approved taps or scrolling.", accessibility),
+        Triple("Notification access", "Allows reading notifications and media information.", notificationAccess),
+        Triple("Phone & calls", "Allows basic phone-state awareness.", phone),
+        Triple("Contacts", "Allows looking up saved contact names.", contacts),
+        Triple("Alarms & reminders", "Allows exact-time reminders on supported Android versions.", alarms)
+    )
+    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 18.dp, vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(11.dp)) {
+        Text("Permissions", color = Color.White, fontSize = 25.sp, fontWeight = FontWeight.Bold)
+        Text("Allow only the features you want to use.", color = Muted, fontSize = 13.sp)
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+            Text("PERMISSION CHECKUP", color = Cyan, fontSize = 11.sp, letterSpacing = 1.5.sp)
+            Text("${items.count { it.third }}/9 allowed", color = Muted, fontSize = 12.sp)
+        }
+        items.forEachIndexed { index, item ->
+            val (title, description, granted) = item
+            Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp)).background(Color(0xFF142235)).border(1.dp, Color(0xFF29445D), RoundedCornerShape(18.dp)).clickable {
+                when (index) {
+                    0 -> openSettings(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, true)
+                    1 -> requestPermissions.launch(arrayOf(Manifest.permission.RECORD_AUDIO))
+                    2 -> if (Build.VERSION.SDK_INT >= 33) requestPermissions.launch(arrayOf(Manifest.permission.POST_NOTIFICATIONS)) else openSettings(Settings.ACTION_APP_NOTIFICATION_SETTINGS)
+                    3 -> openSettings(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, true)
+                    4 -> openSettings(Settings.ACTION_ACCESSIBILITY_SETTINGS)
+                    5 -> openSettings("android.settings.ACTION_NOTIFICATION_LISTENER_SETTINGS")
+                    6 -> requestPermissions.launch(arrayOf(Manifest.permission.READ_PHONE_STATE))
+                    7 -> requestPermissions.launch(arrayOf(Manifest.permission.READ_CONTACTS))
+                    8 -> if (Build.VERSION.SDK_INT >= 31) openSettings(Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM, true) else refreshKey++
+                }
+            }.padding(15.dp), verticalAlignment = Alignment.CenterVertically) {
+                Box(Modifier.size(42.dp).clip(CircleShape).background(Color(0xFF26394A)), contentAlignment = Alignment.Center) {
+                    Text(if (granted) "✓" else "!", color = if (granted) Color(0xFF19D49A) else Color(0xFFFFC36A), fontSize = 21.sp)
+                }
+                Spacer(Modifier.width(13.dp))
+                Column(Modifier.weight(1f)) {
+                    Text(title, color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+                    Text(description, color = Muted, fontSize = 11.sp)
+                }
+                Text(if (granted) "ALLOWED" else "ENABLE", color = if (granted) Color(0xFF19D49A) else Cyan, fontSize = 9.sp, fontWeight = FontWeight.Bold)
+            }
+        }
+        OutlinedButton(onClick = { refreshKey++ }, modifier = Modifier.fillMaxWidth()) { Text("REFRESH PERMISSIONS", color = Cyan) }
+        Text("Some permissions open Android Settings. Turn them on there, then return and refresh. Only enable permissions for features you trust.", color = Muted, fontSize = 11.sp)
+        Spacer(Modifier.height(10.dp))
+    }
+}
+
 @Composable
 private fun BottomNavigation(
     selected: String,
@@ -1994,7 +2072,8 @@ private fun BottomNavigation(
         "Home" to "⌂",
         "Chat" to "◌",
         "Explore" to "✧",
-        "Profile" to "●"
+        "Profile" to "●",
+        "Permissions" to "⚙"
     )
 
     Row(
