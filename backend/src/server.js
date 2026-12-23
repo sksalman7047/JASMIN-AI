@@ -693,19 +693,62 @@ LANGUAGE:
       try { if (upstream.readyState === WebSocket.OPEN) upstream.close(code, reason); } catch {}
       try { if (client.readyState === WebSocket.OPEN) client.close(code, reason); } catch {}
     };
+    let sessionBegun = false;
+    let firstUpstreamMessage = true;
+    let sessionBeginTimer = null;
+    upstream.on("upgrade", (response) => {
+      console.log("Sarvam realtime STT handshake", {
+        statusCode: response.statusCode,
+        server: response.headers.server || null,
+        requestId: response.headers["x-request-id"] || response.headers["x-sarvam-request-id"] || null
+      });
+    });
     upstream.on("open", () => {
       console.log("Sarvam realtime STT transport connected; waiting for session.begin");
+      sessionBeginTimer = setTimeout(() => {
+        if (sessionBegun || client.readyState !== WebSocket.OPEN) return;
+        console.error("Sarvam realtime STT session.begin timeout", {
+          upstreamReadyState: upstream.readyState,
+          query: query.toString()
+        });
+        client.send(JSON.stringify({
+          event: "error",
+          code: "session_begin_timeout",
+          is_fatal: true,
+          message: "Speech recognition session did not initialize. Please retry."
+        }));
+        closeBoth(1011, "session.begin timeout");
+      }, 8000);
     });
     let lastAudioInputAt = null;
     let lastVadSpeechStartAt = null;
     let audioPacketsSinceFinal = 0;
     upstream.on("message", (data, isBinary) => {
+      if (firstUpstreamMessage) {
+        firstUpstreamMessage = false;
+        console.log("Sarvam realtime STT first message", {
+          binary: isBinary,
+          payload: isBinary ? "binary" : data.toString().slice(0, 500)
+        });
+      }
       if (client.readyState !== WebSocket.OPEN) return;
       if (!isBinary) {
         try {
           const event = JSON.parse(data.toString());
           if (event.event === "session.begin") {
+            sessionBegun = true;
+            if (sessionBeginTimer) clearTimeout(sessionBeginTimer);
+            console.log("Sarvam realtime STT session begun", {
+              requestId: event.request_id || null,
+              model: event.model || null
+            });
             client.send(JSON.stringify({ event: "proxy.ready" }));
+          } else if (event.event === "error") {
+            console.error("Sarvam realtime STT provider error", {
+              code: event.code || null,
+              isFatal: event.is_fatal ?? null,
+              message: event.message || null
+            });
           } else if (event.event === "vad.speech_start") {
             lastVadSpeechStartAt = Date.now();
             audioPacketsSinceFinal = 0;
@@ -720,16 +763,28 @@ LANGUAGE:
             lastVadSpeechStartAt = null;
             audioPacketsSinceFinal = 0;
           }
-        } catch {}
+        } catch (error) {
+          console.error("Could not parse Sarvam realtime STT message", error.message);
+        }
       }
       client.send(data, { binary: isBinary });
     });
     upstream.on("error", (error) => {
-      console.error("Sarvam realtime STT socket error:", error.message);
+      console.error("Sarvam realtime STT socket error:", error.message, {
+        statusCode: error.statusCode || null,
+        cause: error.cause?.message || null
+      });
+      if (sessionBeginTimer) clearTimeout(sessionBeginTimer);
       if (client.readyState === WebSocket.OPEN) client.send(JSON.stringify({ event: "error", code: "upstream_error", is_fatal: true, message: "Speech recognition provider connection failed." }));
       closeBoth(1011, "upstream error");
     });
     upstream.on("close", (code, reason) => {
+      if (sessionBeginTimer) clearTimeout(sessionBeginTimer);
+      console.warn("Sarvam realtime STT socket closed", {
+        code,
+        reason: reason.toString().slice(0, 200),
+        sessionBegun
+      });
       if (client.readyState === WebSocket.OPEN) client.close(code === 1000 ? 1000 : 1011, reason.toString().slice(0, 120));
     });
     client.on("message", (data, isBinary) => {
