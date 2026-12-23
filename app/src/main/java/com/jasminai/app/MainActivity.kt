@@ -258,17 +258,24 @@ private suspend fun streamVoiceReply(
             if (completed.get() || interrupted.get()) return
             val pcm = bytes.toByteArray()
             if (pcm.isNotEmpty()) {
-                val written = try {
-                    track.write(pcm, 0, pcm.size, android.media.AudioTrack.WRITE_BLOCKING)
-                } catch (e: Exception) {
-                    Log.e("JASMIN_STREAM_TTS", "AudioTrack write failed", e)
-                    -1
+                var offset = 0
+                var writeFailed = false
+                while (offset < pcm.size && !completed.get() && !interrupted.get()) {
+                    val written = try {
+                        track.write(pcm, offset, pcm.size - offset, android.media.AudioTrack.WRITE_BLOCKING)
+                    } catch (e: Exception) {
+                        Log.e("JASMIN_STREAM_TTS", "AudioTrack write failed", e)
+                        -1
+                    }
+                    if (written <= 0) {
+                        streamError = "Streaming audio playback failed: " + written
+                        writeFailed = true
+                        break
+                    }
+                    offset += written
+                    totalBytes.addAndGet(written.toLong())
                 }
-                if (written > 0) totalBytes.addAndGet(written.toLong())
-                else {
-                    streamError = "Streaming audio playback failed: " + written
-                    webSocket.close(1011, "audio playback failed")
-                }
+                if (writeFailed) webSocket.close(1011, "audio playback failed")
             }
         }
 
