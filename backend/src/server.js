@@ -1,5 +1,7 @@
 
 import express from "express";
+import { createServer } from "node:http";
+import { WebSocket, WebSocketServer } from "ws";
 import cors from "cors";
 import rateLimit from "express-rate-limit";
 import { GoogleGenAI } from "@google/genai";
@@ -402,7 +404,63 @@ app.post("/api/tts", async (req, res) => {
   }
 });
 
-app.listen(port, () => {
+const httpServer = createServer(app);
+const realtimeSttServer = new WebSocketServer({ noServer: true });
+
+httpServer.on("upgrade", (request, socket, head) => {
+  let pathname = "";
+  try { pathname = new URL(request.url || "/", "http://localhost").pathname; }
+  catch { socket.destroy(); return; }
+  if (pathname !== "/api/stt-realtime") { socket.destroy(); return; }
+  if (!process.env.SARVAM_API_KEY) {
+    socket.write("HTTP/1.1 503 Service Unavailable\r\n\r\n");
+    socket.destroy();
+    return;
+  }
+  realtimeSttServer.handleUpgrade(request, socket, head, (client) => {
+    const query = new URLSearchParams({
+      language_code: "auto", model: "saaras:v4", stream_type: "fast",
+      endpointing: "vad", encoding: "linear16", sample_rate: "16000",
+      silence_duration_ms: "500", min_speech_duration_ms: "200", prefix_padding_ms: "250"
+    });
+    const upstream = new WebSocket(
+      "wss://api.sarvam.ai/speech-to-text-realtime/ws?" + query.toString(),
+      { headers: { "api-subscription-key": process.env.SARVAM_API_KEY } }
+    );
+    const closeBoth = (code = 1000, reason = "closed") => {
+      try { if (upstream.readyState === WebSocket.OPEN) upstream.close(code, reason); } catch {}
+      try { if (client.readyState === WebSocket.OPEN) client.close(code, reason); } catch {}
+    };
+    upstream.on("open", () => console.log("Sarvam realtime STT connected"));
+    upstream.on("message", (data, isBinary) => {
+      if (client.readyState === WebSocket.OPEN) client.send(data, { binary: isBinary });
+    });
+    upstream.on("error", (error) => {
+      console.error("Sarvam realtime STT socket error:", error.message);
+      if (client.readyState === WebSocket.OPEN) client.send(JSON.stringify({ event: "error", code: "upstream_error", is_fatal: true, message: "Speech recognition provider connection failed." }));
+      closeBoth(1011, "upstream error");
+    });
+    upstream.on("close", (code, reason) => {
+      if (client.readyState === WebSocket.OPEN) client.close(code === 1000 ? 1000 : 1011, reason.toString().slice(0, 120));
+    });
+    client.on("message", (data, isBinary) => {
+      if (upstream.readyState !== WebSocket.OPEN) return;
+      if (isBinary) upstream.send(data, { binary: true });
+      else {
+        try {
+          const message = JSON.parse(data.toString());
+          if (["audio_input", "end", "ping", "config.update"].includes(message.event)) upstream.send(JSON.stringify(message));
+        } catch {
+          client.send(JSON.stringify({ event: "error", code: "invalid_client_message", is_fatal: false, message: "Invalid realtime audio message." }));
+        }
+      }
+    });
+    client.on("close", () => closeBoth(1000, "client disconnected"));
+    client.on("error", () => closeBoth(1011, "client socket error"));
+  });
+});
+
+httpServer.listen(port, () => {
   console.log(`Jasmin backend listening on ${port}`);
 });
 
