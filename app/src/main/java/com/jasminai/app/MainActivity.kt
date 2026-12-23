@@ -1707,11 +1707,10 @@ private fun HomeScreen(
             }
 
             if (active) {
-                Box(
-                    Modifier.fillMaxWidth().height(122.dp),
-                    contentAlignment = Alignment.Center
+                Column(
+                    Modifier.fillMaxWidth().height(154.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally
                 ) {
-                    RoxSoundTrace(active = true)
                     Text(
                         when (state) {
                             JasminState.LISTENING -> if (microphoneMuted) "Muted" else "Listening..."
@@ -1719,14 +1718,21 @@ private fun HomeScreen(
                             JasminState.THINKING -> if (status.contains("CONNECT", ignoreCase = true)) "Connecting..." else "Thinking..."
                             else -> status
                         },
-                        color = Color(0xFFD9DEE4),
+                        color = Color(0xFFF0F2F5),
                         fontSize = 14.sp,
-                        modifier = Modifier.align(Alignment.Center).background(Color(0xE620252B), RoundedCornerShape(16.dp)).zIndex(1f)
-                            .padding(horizontal = 10.dp, vertical = 4.dp)
+                        fontWeight = FontWeight.Medium,
+                        modifier = Modifier
+                            .background(Color(0xE620252B), RoundedCornerShape(16.dp))
+                            .padding(horizontal = 14.dp, vertical = 6.dp)
                     )
-
+                    Box(
+                        Modifier.weight(1f).fillMaxWidth(),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        RoxSoundTrace(active = true)
+                    }
                     Row(
-                        Modifier.align(Alignment.BottomCenter).fillMaxWidth().padding(bottom = 4.dp),
+                        Modifier.fillMaxWidth().padding(bottom = 4.dp),
                         horizontalArrangement = Arrangement.Center,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
