@@ -1457,7 +1457,7 @@ private fun HomeScreen(
                         .border(1.dp, Color(0xFF69717A), CircleShape)
                         .clickable(onClick = onProfile),
                     contentAlignment = Alignment.Center
-                ) { Icon(Icons.Default.Person, contentDescription = "Profile", tint = Color(0xFFE5E9ED), modifier = Modifier.size(21.dp)) }
+                ) { Text("♙", color = Color(0xFFE5E9ED), fontSize = 22.sp) }
 
                 Box {
                     Box(
