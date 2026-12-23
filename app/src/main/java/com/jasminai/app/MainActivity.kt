@@ -597,6 +597,8 @@ private fun JasminScreen(
     }
 
     fun sendMessage(rawMessage: String, fromVoice: Boolean = false) {
+        val message = rawMessage.trim()
+        if (message.isEmpty() || (busy && !bargeInDetected)) return
         if (geminiApiKey.isBlank()) {
             selectedTab = "Profile"
             speechRecognizerError = "আগে Profile-এর API Key ঘরে Google Gemini API Key বসিয়ে Save করো।"
@@ -605,8 +607,6 @@ private fun JasminScreen(
         }
         val requestStartedAt = SystemClock.elapsedRealtime()
         Log.i("JASMIN_TIMING", "sendMessage started")
-        val message = rawMessage.trim()
-        if (message.isEmpty() || (busy && !bargeInDetected)) return
 
         if (!fromVoice && !voiceOnlyMode) lines.add(ChatLine(true, message))
         conversationHistory.add(ChatLine(true, message))
