@@ -1197,7 +1197,7 @@ private fun JasminScreen(
                 )
                 .statusBarsPadding()
         ) {
-            if (voiceOnlyMode || (selectedTab != "Home" && selectedTab != "Profile")) {
+            if (voiceOnlyMode || (selectedTab != "Home" && selectedTab != "Profile" && selectedTab != "Camera")) {
                 Header(
                     onProfile = { selectedTab = "Home" },
                     onSettings = { selectedTab = "Permissions" }
@@ -1271,13 +1271,7 @@ private fun JasminScreen(
                             catch (_: Exception) { status = "NOTIFICATION SETTINGS UNAVAILABLE" }
                         },
                         onProfile = { selectedTab = "Profile" },
-                        onCamera = {
-                            try {
-                                context.startActivity(Intent(android.provider.MediaStore.ACTION_IMAGE_CAPTURE))
-                            } catch (_: Exception) {
-                                status = "CAMERA APP NOT AVAILABLE"
-                            }
-                        },
+                        onCamera = { selectedTab = "Camera" },
                         onMenuAction = { action ->
                             when (action) {
                                 "Chat" -> selectedTab = "Chat"
@@ -1285,6 +1279,10 @@ private fun JasminScreen(
                                 "Permissions" -> selectedTab = "Permissions"
                             }
                         }
+                    )
+
+                    "Camera" -> JasminCameraScreen(
+                        onClose = { selectedTab = "Home" }
                     )
 
                     "Chat" -> ChatScreen(
@@ -1346,7 +1344,7 @@ private fun JasminScreen(
             }
 
 
-            if (!voiceOnlyMode && selectedTab != "Home" && selectedTab != "Profile") {
+            if (!voiceOnlyMode && selectedTab != "Home" && selectedTab != "Profile" && selectedTab != "Camera") {
                 BottomNavigation(
                     selected = selectedTab,
                     onSelect = { selectedTab = it }
