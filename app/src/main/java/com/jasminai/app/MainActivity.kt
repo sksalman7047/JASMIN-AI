@@ -247,6 +247,8 @@ private fun JasminScreen(
     var bargeInDetected by remember { mutableStateOf(false) }
     var pendingBargeInText by remember { mutableStateOf("") }
     var currentAssistantSpeech by remember { mutableStateOf("") }
+    var lastAssistantSpeech by remember { mutableStateOf("") }
+    var assistantSpeechFinishedAt by remember { mutableLongStateOf(0L) }
     var pendingDeviceAction by remember { mutableStateOf<PendingDeviceAction?>(null) }
 
     LaunchedEffect(Unit) {
@@ -676,11 +678,14 @@ private fun JasminScreen(
                 // Continuous AudioRecord stays active during TTS; hardware AEC filters speaker echo.
 
                 currentAssistantSpeech = answer
+                lastAssistantSpeech = answer
+                assistantSpeechFinishedAt = 0L
                 val error = speakRequest(context, answer, playbackController)
                 Log.i("JASMIN_TIMING", "TTS playback finished after ${SystemClock.elapsedRealtime() - ttsStartedAt}ms")
 
                 speaking = false
                 currentAssistantSpeech = ""
+                assistantSpeechFinishedAt = SystemClock.elapsedRealtime()
                 if (error == null || error == "__INTERRUPTED__") {
                     status = if (error == "__INTERRUPTED__") "VOICE INTERRUPTED" else "VOICE COMPLETED"
                     jasminState = if (listening) JasminState.LISTENING else JasminState.IDLE
@@ -761,18 +766,23 @@ private fun JasminScreen(
                         } else if (message.startsWith("PROCESSING SPEECH")) jasminState = JasminState.THINKING
                     }
                     JasminLiveMicService.EVENT_SPEECH_STARTED -> {
-                        if (speaking && busy && !bargeInDetected) {
-                            bargeInDetected = true; pendingBargeInText = ""; playbackController.stop()
-                            status = "JASMIN STOPPED — LISTENING TO YOU"
-                        }
+                        // Do not interrupt on raw microphone energy alone: speaker echo
+                        // also triggers this event. Wait for the transcript, then classify
+                        // it against the assistant's recent spoken text.
+                        Log.d("JASMIN_LIVE_ASR", "Speech activity detected; waiting for transcript echo check")
                     }
                     JasminLiveMicService.EVENT_FINAL -> {
                         val spoken = intent.getStringExtra(JasminLiveMicService.EXTRA_TEXT).orEmpty().trim()
                         if (spoken.isBlank()) return
                         val normalized = spoken.lowercase(Locale.ROOT).filter { it.isLetterOrDigit() || it.isWhitespace() }.replace(Regex("\\s+"), " ").trim()
-                        val assistant = currentAssistantSpeech.lowercase(Locale.ROOT).filter { it.isLetterOrDigit() || it.isWhitespace() }.replace(Regex("\\s+"), " ").trim()
-                        val echo = speaking && busy && normalized.isNotBlank() &&
-                            (assistant.contains(normalized) || (assistant.length >= 24 && normalized.contains(assistant.take(24))))
+                        val recentAssistantText = currentAssistantSpeech.ifBlank {
+                            if (SystemClock.elapsedRealtime() - assistantSpeechFinishedAt <= 4500L) lastAssistantSpeech else ""
+                        }
+                        val assistant = recentAssistantText.lowercase(Locale.ROOT).filter { it.isLetterOrDigit() || it.isWhitespace() }.replace(Regex("\\s+"), " ").trim()
+                        val echo = assistant.isNotBlank() && normalized.isNotBlank() &&
+                            (assistant.contains(normalized) || normalized.contains(assistant) ||
+                             (normalized.length >= 18 && assistant.contains(normalized.take(18))) ||
+                             (assistant.length >= 24 && normalized.contains(assistant.take(24))))
                         val stop = normalized == "stop" || normalized.startsWith("stop ") ||
                             normalized in setOf("বন্ধ", "থামো", "থাম", "কথা বলব না", "কথা বলবো না")
                         when {
@@ -1278,9 +1288,12 @@ private fun JasminScreen(
                                     jasminState = JasminState.SPEAKING
                                     speaking = true
                                     currentAssistantSpeech = answer
+                                    lastAssistantSpeech = answer
+                                    assistantSpeechFinishedAt = 0L
                                     val speechError = speakRequest(context, answer, playbackController)
                                     speaking = false
                                     currentAssistantSpeech = ""
+                                    assistantSpeechFinishedAt = SystemClock.elapsedRealtime()
                                     if (speechError == null || speechError == "__INTERRUPTED__") {
                                         status = if (speechError == "__INTERRUPTED__") "VOICE INTERRUPTED" else "VOICE COMPLETED"
                                         jasminState = JasminState.IDLE
