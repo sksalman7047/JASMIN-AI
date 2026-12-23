@@ -49,6 +49,7 @@ class BengaliLiveSpeechEngine(
     private val appContext = context.applicationContext
     private val running = AtomicBoolean(false)
     private val muted = AtomicBoolean(false)
+    private val sttInFlight = AtomicBoolean(false)
     // Network STT runs away from the capture thread so AudioRecord never stops reading.
     private val sttExecutor = Executors.newSingleThreadExecutor { runnable ->
         Thread(runnable, "JasminSpeechRecognition").apply { isDaemon = true }
@@ -175,10 +176,18 @@ class BengaliLiveSpeechEngine(
                 sum += sample * sample
             }
             val rms = sqrt(sum / count)
-            // Higher adaptive floor plus several consecutive voiced frames rejects brief
-            // impacts and quieter distant noise without relying on a single RMS spike.
+            // RMS alone mistakes fans, traffic and handling noise for speech.
+            // Add a zero-crossing gate: speech normally has a bounded crossing rate,
+            // while low-frequency rumble and broadband hiss tend to fall outside it.
+            var crossings = 0
+            for (i in 1 until count) {
+                if ((frame[i - 1] < 0 && frame[i] >= 0) ||
+                    (frame[i - 1] >= 0 && frame[i] < 0)) crossings++
+            }
+            val zeroCrossingRate = crossings.toDouble() / (count - 1).coerceAtLeast(1)
             val threshold = maxOf(700.0, noiseFloor * 3.2)
-            val voice = rms > threshold
+            val speechLike = zeroCrossingRate in 0.012..0.32
+            val voice = rms > threshold && speechLike
 
             if (!inSpeech) {
                 if (!voice) {
@@ -224,15 +233,26 @@ class BengaliLiveSpeechEngine(
 
                     if (audio != null && running.get()) {
                         status("LISTENING...")
-                        try {
-                            sttExecutor.execute {
-                                val transcript = transcribe(audio)
-                                if (running.get() && !muted.get() && transcript.isNotBlank()) {
-                                    mainHandler.post { if (running.get()) onFinal(transcript) }
+                        // Never let noisy segments build an STT backlog. One request at a
+                        // time keeps a stale transcript from being delivered seconds later.
+                        if (sttInFlight.compareAndSet(false, true)) {
+                            try {
+                                sttExecutor.execute {
+                                    try {
+                                        val transcript = transcribe(audio)
+                                        if (running.get() && !muted.get() && transcript.isNotBlank()) {
+                                            mainHandler.post { if (running.get()) onFinal(transcript) }
+                                        }
+                                    } finally {
+                                        sttInFlight.set(false)
+                                    }
                                 }
+                            } catch (e: java.util.concurrent.RejectedExecutionException) {
+                                sttInFlight.set(false)
+                                Log.w(TAG, "STT queue rejected a speech segment", e)
                             }
-                        } catch (e: java.util.concurrent.RejectedExecutionException) {
-                            Log.w(TAG, "STT queue rejected a speech segment", e)
+                        } else {
+                            Log.i(TAG, "Skipped speech segment while STT request is still running")
                         }
                     } else if (running.get()) {
                         status("LISTENING...")
