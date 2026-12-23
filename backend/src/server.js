@@ -407,12 +407,28 @@ app.post("/api/tts", async (req, res) => {
 const httpServer = createServer(app);
 const realtimeSttServer = new WebSocketServer({ noServer: true });
 const voiceStreamServer = new WebSocketServer({ noServer: true });
+const voiceStreamAttempts = new Map();
 
 httpServer.on("upgrade", (request, socket, head) => {
   let pathname = "";
   try { pathname = new URL(request.url || "/", "http://localhost").pathname; }
   catch { socket.destroy(); return; }
   if (pathname === "/api/voice-stream") {
+    const clientIp = String(request.headers["x-forwarded-for"] || request.socket.remoteAddress || "unknown").split(",")[0].trim();
+    const now = Date.now();
+    const recentAttempts = (voiceStreamAttempts.get(clientIp) || []).filter(timestamp => now - timestamp < 60000);
+    if (recentAttempts.length >= 10) {
+      socket.write("HTTP/1.1 429 Too Many Requests\r\nConnection: close\r\n\r\n");
+      socket.destroy();
+      return;
+    }
+    recentAttempts.push(now);
+    voiceStreamAttempts.set(clientIp, recentAttempts);
+    if (voiceStreamAttempts.size > 1000) {
+      for (const [ip, attempts] of voiceStreamAttempts) {
+        if (!attempts.some(timestamp => now - timestamp < 60000)) voiceStreamAttempts.delete(ip);
+      }
+    }
     if (!process.env.SARVAM_API_KEY || !ai) {
       socket.write("HTTP/1.1 503 Service Unavailable\r\n\r\n");
       socket.destroy();
@@ -597,11 +613,19 @@ httpServer.on("upgrade", (request, socket, head) => {
       try { if (client.readyState === WebSocket.OPEN) client.close(code, reason); } catch {}
     };
     upstream.on("open", () => {
-      console.log("Sarvam realtime STT connected");
-      if (client.readyState === WebSocket.OPEN) client.send(JSON.stringify({ event: "proxy.ready" }));
+      console.log("Sarvam realtime STT transport connected; waiting for session.begin");
     });
     upstream.on("message", (data, isBinary) => {
-      if (client.readyState === WebSocket.OPEN) client.send(data, { binary: isBinary });
+      if (client.readyState !== WebSocket.OPEN) return;
+      if (!isBinary) {
+        try {
+          const event = JSON.parse(data.toString());
+          if (event.event === "session.begin") {
+            client.send(JSON.stringify({ event: "proxy.ready" }));
+          }
+        } catch {}
+      }
+      client.send(data, { binary: isBinary });
     });
     upstream.on("error", (error) => {
       console.error("Sarvam realtime STT socket error:", error.message);
