@@ -1044,26 +1044,9 @@ private fun JasminScreen(
                     JasminLiveMicService.EVENT_PARTIAL -> {
                         val partial = intent.getStringExtra(JasminLiveMicService.EXTRA_TEXT).orEmpty().trim()
                         if (partial.isNotBlank()) {
+                            // Partial ASR is noisy while TTS is playing. Never stop playback
+                            // from a partial transcript; wait for the completed utterance.
                             partialSpeech = partial
-                            val normalizedPartial = partial.lowercase(Locale.ROOT)
-                                .filter { it.isLetterOrDigit() || it.isWhitespace() }
-                                .replace(Regex("\\s+"), " ").trim()
-                            val recentAssistantText = currentAssistantSpeech.ifBlank {
-                                if (SystemClock.elapsedRealtime() - assistantSpeechFinishedAt <= 4500L) lastAssistantSpeech else ""
-                            }
-                            val assistant = recentAssistantText.lowercase(Locale.ROOT)
-                                .filter { it.isLetterOrDigit() || it.isWhitespace() }
-                                .replace(Regex("\\s+"), " ").trim()
-                            val probableEcho = assistant.isNotBlank() && normalizedPartial.isNotBlank() &&
-                                (assistant.contains(normalizedPartial) || normalizedPartial.contains(assistant) ||
-                                 (normalizedPartial.length >= 18 && assistant.contains(normalizedPartial.take(18))) ||
-                                 (assistant.length >= 24 && normalizedPartial.contains(assistant.take(24))))
-                            if (speaking && busy && !probableEcho && normalizedPartial.length >= 3 && !bargeInDetected) {
-                                bargeInDetected = true
-                                playbackController.stop()
-                                status = "JASMIN STOPPED — LISTENING TO YOU"
-                                Log.i("JASMIN_LIVE_ASR", "Barge-in confirmed from non-echo partial transcript")
-                            }
                         }
                     }
                     JasminLiveMicService.EVENT_FINAL -> {
@@ -1074,10 +1057,16 @@ private fun JasminScreen(
                             if (SystemClock.elapsedRealtime() - assistantSpeechFinishedAt <= 4500L) lastAssistantSpeech else ""
                         }
                         val assistant = recentAssistantText.lowercase(Locale.ROOT).filter { it.isLetterOrDigit() || it.isWhitespace() }.replace(Regex("\\s+"), " ").trim()
-                        val echo = assistant.isNotBlank() && normalized.isNotBlank() &&
-                            (assistant.contains(normalized) || normalized.contains(assistant) ||
-                             (normalized.length >= 18 && assistant.contains(normalized.take(18))) ||
-                             (assistant.length >= 24 && normalized.contains(assistant.take(24))))
+                        val assistantWords = assistant.split(" ").filter { it.length >= 2 }.toSet()
+                        val spokenWords = normalized.split(" ").filter { it.length >= 2 }.toSet()
+                        val sharedWords = spokenWords.intersect(assistantWords).size
+                        val wordOverlap = if (spokenWords.isEmpty()) 0f else sharedWords.toFloat() / spokenWords.size
+                        val echo = assistant.isNotBlank() && normalized.isNotBlank() && (
+                            assistant.contains(normalized) || normalized.contains(assistant) ||
+                            (normalized.length >= 18 && assistant.contains(normalized.take(18))) ||
+                            (assistant.length >= 24 && normalized.contains(assistant.take(24))) ||
+                            (spokenWords.size >= 3 && wordOverlap >= 0.72f)
+                        )
                         val stop = normalized == "stop" || normalized.startsWith("stop ") ||
                             normalized in setOf("বন্ধ", "থামো", "থাম", "কথা বলব না", "কথা বলবো না")
                         when {
