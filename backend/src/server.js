@@ -299,9 +299,11 @@ app.post("/api/tts", async (req, res) => {
       apiSubscriptionKey: process.env.SARVAM_API_KEY
     });
 
-    const languageCode = /[\\u0980-\\u09FF]/.test(text)
+    const languageCode = /[\u0980-\u09FF]/.test(text)
       ? "bn-IN"
-      : "en-IN";
+      : /[\u0900-\u097F]/.test(text)
+        ? "hi-IN"
+        : "en-IN";
 
     const ttsStartedAt = Date.now();
     const audioResponse = await sarvam.textToSpeech.convert({
