@@ -2003,101 +2003,145 @@ private fun JasminWaveform(active: Boolean, speaking: Boolean) {
 
 @Composable
 private fun AiCore(state: JasminState, coreSize: Dp) {
-    val infinite = rememberInfiniteTransition(label = "silver_orb")
-    val pulse by infinite.animateFloat(
-        initialValue = 0.97f,
+    val transition = rememberInfiniteTransition(label = "rox_silver_orb")
+    val pulse by transition.animateFloat(
+        initialValue = 0.985f,
         targetValue = when (state) {
-            JasminState.LISTENING, JasminState.SPEAKING -> 1.075f
-            JasminState.THINKING -> 1.035f
-            else -> 1.015f
+            JasminState.LISTENING, JasminState.SPEAKING -> 1.035f
+            JasminState.THINKING -> 1.018f
+            else -> 1.006f
         },
         animationSpec = infiniteRepeatable(
-            animation = tween(
-                durationMillis = if (state == JasminState.THINKING) 650 else 1900,
+            tween(
+                durationMillis = when (state) {
+                    JasminState.THINKING -> 750
+                    JasminState.SPEAKING -> 1250
+                    JasminState.LISTENING -> 1750
+                    else -> 2600
+                },
                 easing = FastOutSlowInEasing
             ),
-            repeatMode = RepeatMode.Reverse
+            RepeatMode.Reverse
         ),
-        label = "orb_pulse"
+        label = "sphere_breath"
     )
-    val ringAlpha by infinite.animateFloat(
-        initialValue = 0.20f,
-        targetValue = 0.58f,
+    val ringPulse by transition.animateFloat(
+        initialValue = 0.12f,
+        targetValue = if (state == JasminState.IDLE) 0.30f else 0.60f,
         animationSpec = infiniteRepeatable(
-            animation = tween(2200, easing = FastOutSlowInEasing),
-            repeatMode = RepeatMode.Reverse
+            tween(2100, easing = FastOutSlowInEasing),
+            RepeatMode.Reverse
         ),
-        label = "orb_ring"
+        label = "outer_ring_breath"
     )
-    val rim = when (state) {
-        JasminState.ERROR -> Color(0xFFB95A64)
-        JasminState.LISTENING -> Color(0xFF9EDBD7)
-        else -> Color(0xFF9BA6B1)
-    }
 
-    Box(
-        modifier = Modifier.size(coreSize),
-        contentAlignment = Alignment.Center
-    ) {
+    Box(Modifier.size(coreSize), contentAlignment = Alignment.Center) {
         Canvas(Modifier.fillMaxSize()) {
-            val r = size.minDimension * 0.485f
+            val c = center
+            val outer = size.minDimension * 0.485f
+            val ringColor = if (state == JasminState.ERROR) Color(0xFFB66C75) else Color(0xFFB7C1CC)
+
             drawCircle(
-                color = rim.copy(alpha = ringAlpha * 0.20f),
-                radius = r * 0.99f,
-                style = Stroke(width = 1.2.dp.toPx())
+                color = ringColor.copy(alpha = ringPulse * 0.12f),
+                radius = outer * 0.985f,
+                style = Stroke(width = 5.dp.toPx())
             )
             drawCircle(
-                color = rim.copy(alpha = ringAlpha),
-                radius = r * 0.91f,
+                color = ringColor.copy(alpha = ringPulse * 0.72f),
+                radius = outer * 0.91f,
+                style = Stroke(width = 1.1.dp.toPx())
+            )
+            drawCircle(
+                color = Color(0xFF9DA8B4).copy(alpha = ringPulse * 0.62f),
+                radius = outer * 0.855f,
                 style = Stroke(width = 1.dp.toPx())
             )
             drawCircle(
-                color = Color(0xFFB9C3CC).copy(alpha = 0.16f),
-                radius = r * 0.84f,
+                color = Color.White.copy(alpha = ringPulse * 0.14f),
+                radius = outer * 0.80f,
                 style = Stroke(width = 1.dp.toPx())
             )
         }
 
-        Box(
-            modifier = Modifier
-                .size(coreSize * 0.72f)
+        Canvas(
+            Modifier.size(coreSize * 0.74f)
                 .graphicsLayer {
                     scaleX = pulse
                     scaleY = pulse
                 }
-                .shadow(
-                    26.dp,
-                    CircleShape,
-                    ambientColor = Color(0xFF9DAAB7).copy(alpha = 0.30f),
-                    spotColor = Color(0xFFDFE7EE).copy(alpha = 0.22f)
-                )
-                .background(
-                    Brush.radialGradient(
-                        colorStops = arrayOf(
-                            0.0f to Color(0xFFFFFFFF),
-                            0.16f to Color(0xFFE9EDF1),
-                            0.42f to Color(0xFFBFC7CF),
-                            0.70f to Color(0xFF707B86),
-                            0.91f to Color(0xFF303943),
-                            1.0f to Color(0xFF151B22)
-                        ),
-                        center = androidx.compose.ui.geometry.Offset(
-                            coreSize.value * 0.21f,
-                            coreSize.value * 0.18f
-                        ),
-                        radius = coreSize.value * 0.58f
-                    ),
-                    CircleShape
-                )
-                .border(1.dp, Color(0xFFE7EDF2).copy(alpha = 0.8f), CircleShape)
         ) {
-            Box(
-                Modifier
-                    .align(Alignment.TopStart)
-                    .padding(start = coreSize * 0.15f, top = coreSize * 0.13f)
-                    .size(coreSize * 0.11f)
-                    .background(Color.White.copy(alpha = 0.68f), CircleShape)
-                    .blur(8.dp)
+            val d = size.minDimension
+            val r = d * 0.5f
+            val sphereCenter = androidx.compose.ui.geometry.Offset(d * 0.5f, d * 0.5f)
+
+            // Deep lower-right shading gives the sphere its rounded metallic volume.
+            drawCircle(
+                brush = Brush.radialGradient(
+                    colorStops = arrayOf(
+                        0.0f to Color(0xFFF8FAFC),
+                        0.22f to Color(0xFFE2E7ED),
+                        0.48f to Color(0xFFB8C1CB),
+                        0.72f to Color(0xFF7F8995),
+                        0.91f to Color(0xFF3D4651),
+                        1.0f to Color(0xFF171D25)
+                    ),
+                    center = androidx.compose.ui.geometry.Offset(d * 0.36f, d * 0.31f),
+                    radius = d * 0.82f
+                ),
+                radius = r * 0.98f,
+                center = sphereCenter
+            )
+
+            // Gentle vertical silver reflection across the face of the orb.
+            drawCircle(
+                brush = Brush.linearGradient(
+                    colors = listOf(
+                        Color.White.copy(alpha = 0.42f),
+                        Color(0xFFDDE3EA).copy(alpha = 0.10f),
+                        Color(0xFF121923).copy(alpha = 0.28f)
+                    ),
+                    start = androidx.compose.ui.geometry.Offset(d * 0.16f, d * 0.05f),
+                    end = androidx.compose.ui.geometry.Offset(d * 0.84f, d * 0.95f)
+                ),
+                radius = r * 0.96f,
+                center = sphereCenter
+            )
+
+            // Broad soft highlight near the upper-left quadrant.
+            drawOval(
+                brush = Brush.radialGradient(
+                    colors = listOf(
+                        Color.White.copy(alpha = 0.48f),
+                        Color(0xFFF3F6F9).copy(alpha = 0.20f),
+                        Color.Transparent
+                    ),
+                    center = androidx.compose.ui.geometry.Offset(d * 0.37f, d * 0.28f),
+                    radius = d * 0.39f
+                ),
+                topLeft = androidx.compose.ui.geometry.Offset(d * 0.08f, d * 0.05f),
+                size = androidx.compose.ui.geometry.Size(d * 0.62f, d * 0.48f)
+            )
+
+            // Small crisp specular reflection, like the bright spot in Rox's orb.
+            drawOval(
+                brush = Brush.radialGradient(
+                    colors = listOf(
+                        Color.White.copy(alpha = 0.98f),
+                        Color.White.copy(alpha = 0.76f),
+                        Color.White.copy(alpha = 0.0f)
+                    ),
+                    center = androidx.compose.ui.geometry.Offset(d * 0.28f, d * 0.18f),
+                    radius = d * 0.065f
+                ),
+                topLeft = androidx.compose.ui.geometry.Offset(d * 0.22f, d * 0.145f),
+                size = androidx.compose.ui.geometry.Size(d * 0.14f, d * 0.09f)
+            )
+
+            drawCircle(
+                color = Color(0xFFE8EDF2).copy(alpha = 0.72f),
+                radius = r * 0.98f,
+                center = sphereCenter,
+                style = Stroke(width = 1.1.dp.toPx())
             )
         }
     }
