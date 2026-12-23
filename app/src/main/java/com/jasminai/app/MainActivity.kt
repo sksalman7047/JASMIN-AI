@@ -1156,6 +1156,13 @@ private fun JasminScreen(
                         state = jasminState,
                         onMic = { startListening() },
                         onProfile = { selectedTab = "Profile" },
+                        onCamera = {
+                            try {
+                                context.startActivity(Intent(android.provider.MediaStore.ACTION_IMAGE_CAPTURE))
+                            } catch (_: Exception) {
+                                status = "CAMERA APP NOT AVAILABLE"
+                            }
+                        },
                         onMenuAction = { action ->
                             when (action) {
                                 "Chat" -> selectedTab = "Chat"
@@ -1423,20 +1430,17 @@ private fun HomeScreen(
     state: JasminState,
     onMic: () -> Unit,
     onProfile: () -> Unit,
+    onCamera: () -> Unit,
     onMenuAction: (String) -> Unit
 ) {
     var menuExpanded by remember { mutableStateOf(false) }
+    val active = state == JasminState.LISTENING || state == JasminState.SPEAKING
     Column(
         modifier = Modifier
             .fillMaxSize()
             .background(
                 Brush.radialGradient(
-                    colors = listOf(
-                        Color(0xFF30343B),
-                        Color(0xFF1B1F25),
-                        Color(0xFF0B0E12),
-                        Color(0xFF030405)
-                    ),
+                    colors = listOf(Color(0xFF30343B), Color(0xFF1B1F25), Color(0xFF0B0E12), Color(0xFF030405)),
                     center = androidx.compose.ui.geometry.Offset(520f, 820f),
                     radius = 1450f
                 )
@@ -1461,7 +1465,7 @@ private fun HomeScreen(
 
                 Box {
                     Box(
-                        Modifier.size(44.dp).clip(CircleShape)
+                        Modifier.size(42.dp).clip(CircleShape)
                             .background(Brush.radialGradient(listOf(Color(0xFF444950), Color(0xFF171A1F))))
                             .border(1.dp, Color(0xFF69717A), CircleShape)
                             .clickable { menuExpanded = true },
@@ -1477,7 +1481,7 @@ private fun HomeScreen(
                                 text = { Text(item, color = Color(0xFFE8EDF2)) },
                                 onClick = {
                                     menuExpanded = false
-                                    onMenuAction(item)
+                                    if (item == "Camera") onCamera() else onMenuAction(item)
                                 }
                             )
                         }
@@ -1495,40 +1499,104 @@ private fun HomeScreen(
             }
         }
 
-        Box(
-            Modifier.weight(1f).fillMaxWidth(),
-            contentAlignment = Alignment.Center
-        ) {
+        Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
             AiCore(state = state, coreSize = 300.dp)
         }
 
-        Text(
-            when (state) {
-                JasminState.LISTENING -> "Listening..."
-                JasminState.THINKING -> "Thinking..."
-                JasminState.SPEAKING -> "Speaking..."
-                JasminState.ERROR -> "Something went wrong"
-                else -> "Tap the mic to start"
-            },
-            color = Color(0xFFD8DCE1),
-            fontSize = 14.sp,
-            letterSpacing = 0.3.sp
-        )
-        Spacer(Modifier.height(28.dp))
-        Box(
-            Modifier.size(78.dp).clip(CircleShape)
-                .background(Brush.radialGradient(listOf(Color(0xFF3B4048), Color(0xFF171A1F))))
-                .border(1.dp, Color(0xFF626A73), CircleShape)
-                .clickable(enabled = state != JasminState.THINKING && state != JasminState.SPEAKING, onClick = onMic),
-            contentAlignment = Alignment.Center
-        ) {
+        // Rox-style live status line and animated sound trace.
+        Box(Modifier.fillMaxWidth().height(42.dp), contentAlignment = Alignment.Center) {
+            RoxSoundTrace(active = active)
             Text(
-                if (state == JasminState.LISTENING) "Ⅱ" else "♩",
-                color = Color(0xFFCFD4DA),
-                fontSize = 30.sp
+                when (state) {
+                    JasminState.LISTENING -> "Listening..."
+                    JasminState.THINKING -> "Thinking..."
+                    JasminState.SPEAKING -> "Speaking..."
+                    JasminState.ERROR -> "Something went wrong"
+                    else -> "Tap the mic to start"
+                },
+                color = Color(0xFFD8DCE1),
+                fontSize = 14.sp,
+                letterSpacing = 0.3.sp,
+                modifier = Modifier.background(Color(0xFF15191F).copy(alpha = 0.72f), RoundedCornerShape(18.dp))
+                    .padding(horizontal = 12.dp, vertical = 4.dp)
             )
         }
-        Spacer(Modifier.weight(0.24f))
+
+        Spacer(Modifier.height(12.dp))
+        Row(
+            Modifier.fillMaxWidth().height(176.dp),
+            horizontalArrangement = Arrangement.Center,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            if (active) {
+                RoxRoundControl("mic", "MIC", onMic)
+                Spacer(Modifier.width(16.dp))
+            }
+            Box(
+                Modifier.size(if (active) 174.dp else 166.dp)
+                    .clip(CircleShape)
+                    .background(Brush.radialGradient(listOf(Color(0xFF8C949E).copy(alpha = 0.24f), Color(0xFF4D555F).copy(alpha = 0.28f), Color(0xFF171B20).copy(alpha = 0.9f))))
+                    .border(1.dp, Color(0xFF8A939D).copy(alpha = 0.25f), CircleShape)
+                    .clickable(enabled = state != JasminState.THINKING && state != JasminState.SPEAKING, onClick = onMic),
+                contentAlignment = Alignment.Center
+            ) {
+                Box(
+                    Modifier.size(112.dp)
+                        .clip(CircleShape)
+                        .background(Brush.radialGradient(listOf(Color(0xFFDDE2E8), Color(0xFF929BA6), Color(0xFF39414B))))
+                        .border(1.dp, Color(0xFFE0E5EB).copy(alpha = 0.55f), CircleShape),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(if (state == JasminState.LISTENING) "⌁" else if (state == JasminState.THINKING) "◌" else "◖", color = Color(0xFFE8EDF2), fontSize = 42.sp)
+                }
+            }
+            if (active) {
+                Spacer(Modifier.width(16.dp))
+                RoxRoundControl("camera", "CAMERA", onCamera)
+            }
+        }
+        Spacer(Modifier.height(10.dp))
+    }
+}
+
+@Composable
+private fun RoxRoundControl(icon: String, label: String, onClick: () -> Unit) {
+    Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(5.dp)) {
+        Box(
+            Modifier.size(54.dp).clip(CircleShape)
+                .background(Brush.radialGradient(listOf(Color(0xFF454B53), Color(0xFF171A1F))))
+                .border(1.dp, Color(0xFF727B85), CircleShape)
+                .clickable(onClick = onClick),
+            contentAlignment = Alignment.Center
+        ) {
+            Text(if (icon == "mic") "♩" else "▣", color = Color(0xFFE1E6EB), fontSize = 23.sp)
+        }
+        Text(label, color = Color(0xFF9DA6B0), fontSize = 8.sp, letterSpacing = 1.sp)
+    }
+}
+
+@Composable
+private fun RoxSoundTrace(active: Boolean) {
+    val transition = rememberInfiniteTransition(label = "rox_sound_trace")
+    val phase by transition.animateFloat(
+        initialValue = 0f,
+        targetValue = (Math.PI * 2).toFloat(),
+        animationSpec = infiniteRepeatable(tween(1300, easing = LinearEasing), RepeatMode.Restart),
+        label = "trace_phase"
+    )
+    Canvas(Modifier.fillMaxWidth().height(34.dp)) {
+        val mid = size.height / 2f
+        val path = Path()
+        val steps = 90
+        for (i in 0..steps) {
+            val x = size.width * i / steps
+            val envelope = kotlin.math.sin(Math.PI * i / steps).toFloat()
+            val wave = if (active) kotlin.math.sin(i * 0.25f + phase) * 11f * envelope else kotlin.math.sin(i * 0.25f) * 2f
+            val y = mid + wave
+            if (i == 0) path.moveTo(x, y) else path.lineTo(x, y)
+        }
+        drawPath(path, Color(0xFFB6C0CA).copy(alpha = if (active) 0.72f else 0.42f), style = Stroke(width = 1.5.dp.toPx()))
+        drawLine(Color(0xFF929CA7).copy(alpha = 0.22f), androidx.compose.ui.geometry.Offset(0f, mid), androidx.compose.ui.geometry.Offset(size.width, mid), 1.dp.toPx())
     }
 }
 
