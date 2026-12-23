@@ -388,7 +388,10 @@ private fun JasminScreen(
             ).find(message)
 
 
-            val appLaunchMatch = Regex("""(?:open|launch|start|খোলো|চালু করো|ওপেন করো)\s+(?:the\s+)?(.+?)(?:\s+app)?$""", RegexOption.IGNORE_CASE).find(message)
+            val appLaunchMatch = Regex(
+                """(?:open|launch|start|খোলো|খুলে দাও|চালু করো|ওপেন করো)\s+(?:the\s+)?(.+?)(?:\s+app)?$|^(.+?)\s+(?:open|launch|start|খোলো|খুলে দাও|চালু করো|ওপেন করো|open koro|kholo|khule dao|खोलो|खोल दो)$""",
+                RegexOption.IGNORE_CASE
+            ).find(message)
             val clickTextMatch = Regex("""(?:tap|click|open|চাপো|খোলো)\s+(?:the\s+)?(?:button\s+)?(.+)""", RegexOption.IGNORE_CASE).find(message)
             val typeTextMatch = Regex("""(?:type|লিখো|টাইপ করো)\s+(.+)""", RegexOption.IGNORE_CASE).find(message)
             val longPressMatch = Regex("""(?:long press|দীর্ঘক্ষণ চাপো)\s+(\d{1,4})\s*[, ]\s*(\d{1,4})""", RegexOption.IGNORE_CASE).find(message)
@@ -471,38 +474,52 @@ private fun JasminScreen(
                 }
 
                 appLaunchMatch != null -> {
-                    val requestedApp = appLaunchMatch.groupValues[1].trim().trimEnd('.', '!', '?')
-                    val launcherIntent = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
-                    val installedApps = context.packageManager.queryIntentActivities(launcherIntent, 0)
-                    val aliases = when (requestedApp.lowercase(Locale.ROOT)) {
-                        "youtube", "ইউটিউব" -> listOf("youtube", "ইউটিউব")
-                        "whatsapp", "হোয়াটসঅ্যাপ", "হোয়াটসঅ্যাপ" -> listOf("whatsapp", "হোয়াটসঅ্যাপ")
-                        "chrome", "google chrome" -> listOf("chrome")
-                        "settings", "সেটিংস" -> listOf("settings", "সেটিংস")
-                        "camera", "ক্যামেরা" -> listOf("camera", "ক্যামেরা")
-                        "maps", "google maps", "ম্যাপ" -> listOf("maps")
-                        else -> listOf(requestedApp)
+                    val requestedApp = (appLaunchMatch.groupValues[1].takeIf { it.isNotBlank() }
+                        ?: appLaunchMatch.groupValues[2]).trim()
+                        .removeSuffix(" app").trim().trimEnd('.', '!', '?')
+                    val normalizedApp = requestedApp.lowercase(Locale.ROOT)
+                    val knownPackage = when (normalizedApp) {
+                        "youtube", "ইউটিউব", "यूट्यूब" -> "com.google.android.youtube"
+                        "whatsapp", "হোয়াটসঅ্যাপ", "হোয়াটসঅ্যাপ" -> "com.whatsapp"
+                        "chrome", "google chrome" -> "com.android.chrome"
+                        "maps", "google maps", "ম্যাপ" -> "com.google.android.apps.maps"
+                        else -> null
                     }
-                    val match = installedApps.firstOrNull { info ->
-                        val label = info.loadLabel(context.packageManager)?.toString()?.lowercase(Locale.ROOT).orEmpty()
-                        info.activityInfo.packageName != context.packageName &&
-                            aliases.any { alias -> label.contains(alias.lowercase(Locale.ROOT)) }
-                    }
-                    if (match == null) {
-                        "তোমার ফোনে '$requestedApp' নামে কোনো Installed App খুঁজে পেলাম না।"
-                    } else {
-                        try {
-                            val launch = context.packageManager.getLaunchIntentForPackage(match.activityInfo.packageName)
-                            if (launch == null) {
-                                "'$requestedApp' ইনস্টল আছে, কিন্তু সেটি খোলার Launch Intent পাওয়া যায়নি।"
-                            } else {
-                                launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                                context.startActivity(launch)
-                                "'$requestedApp' খুলে দিয়েছি।"
-                            }
-                        } catch (e: Exception) {
-                            "'$requestedApp' খুলতে পারিনি: ${e.message ?: "Android blocked it"}"
+                    try {
+                        val packageManager = context.packageManager
+                        val directLaunch = knownPackage?.let {
+                            packageManager.getLaunchIntentForPackage(it)
                         }
+                        val launcherIntent = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
+                        val installedApps = if (directLaunch == null) {
+                            packageManager.queryIntentActivities(launcherIntent, 0)
+                        } else emptyList()
+                        val aliases = when (normalizedApp) {
+                            "youtube", "ইউটিউব", "यूट्यूब" -> listOf("youtube", "ইউটিউব")
+                            "whatsapp", "হোয়াটসঅ্যাপ", "হোয়াটসঅ্যাপ" -> listOf("whatsapp", "হোয়াটসঅ্যাপ")
+                            "chrome", "google chrome" -> listOf("chrome")
+                            "settings", "সেটিংস" -> listOf("settings", "সেটিংস")
+                            "camera", "ক্যামেরা" -> listOf("camera", "ক্যামেরা")
+                            "maps", "google maps", "ম্যাপ" -> listOf("maps")
+                            else -> listOf(requestedApp)
+                        }
+                        val match = installedApps.firstOrNull { info ->
+                            val label = info.loadLabel(packageManager)?.toString()?.lowercase(Locale.ROOT).orEmpty()
+                            info.activityInfo.packageName != context.packageName &&
+                                aliases.any { alias -> label.contains(alias.lowercase(Locale.ROOT)) }
+                        }
+                        val launch = directLaunch ?: match?.let {
+                            packageManager.getLaunchIntentForPackage(it.activityInfo.packageName)
+                        }
+                        if (launch == null) {
+                            "তোমার ফোনে '$requestedApp' অ্যাপটি খুঁজে পাইনি। অ্যাপটি ইনস্টল আছে কি দেখো।"
+                        } else {
+                            launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                            context.startActivity(launch)
+                            "'$requestedApp' খুলে দিয়েছি।"
+                        }
+                    } catch (e: Exception) {
+                        "'$requestedApp' খুলতে পারিনি: \${e.message ?: "Android blocked it"}"
                     }
                 }
 
