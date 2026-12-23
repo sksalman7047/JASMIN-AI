@@ -2028,7 +2028,7 @@ private fun PermissionDashboard() {
         Text("Permissions", color = Color.White, fontSize = 25.sp, fontWeight = FontWeight.Bold)
         Text("Allow only the features you want to use.", color = Muted, fontSize = 13.sp)
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-            Text("PERMISSION CHECKUP", color = Cyan, fontSize = 11.sp, letterSpacing = 1.5.sp)
+            Text(if (refreshKey == 0) "PERMISSION CHECKUP" else "PERMISSION CHECKUP · UPDATED", color = Cyan, fontSize = 11.sp, letterSpacing = 1.5.sp)
             Text("${items.count { it.third }}/9 allowed", color = Muted, fontSize = 12.sp)
         }
         items.forEachIndexed { index, item ->
