@@ -13,6 +13,7 @@ import android.app.Notification
 import android.os.Build
 import android.content.pm.PackageManager
 import android.os.Bundle
+import android.util.Base64
 import android.os.SystemClock
 import android.provider.Settings
 import android.net.Uri
@@ -1290,7 +1291,47 @@ private fun JasminScreen(
                     )
 
                     "Camera" -> JasminCameraScreen(
-                        onClose = { selectedTab = "Home" }
+                        onClose = { selectedTab = "Home" },
+                        onAnalyze = { imageBytes ->
+                            val question = "এই ছবিতে কী দেখা যাচ্ছে?"
+                            selectedTab = "Chat"
+                            lines.add(ChatLine(true, question))
+                            conversationHistory.add(ChatLine(true, question))
+                            while (conversationHistory.size > 20) conversationHistory.removeAt(0)
+                            busy = true
+                            status = "JASMIN IS THINKING"
+                            jasminState = JasminState.THINKING
+                            scope.launch {
+                                val answer = visionRequest(imageBytes, question)
+                                conversationHistory.add(ChatLine(false, answer))
+                                while (conversationHistory.size > 20) conversationHistory.removeAt(0)
+                                lines.add(ChatLine(false, answer))
+                                busy = false
+                                if (answer.startsWith("Connection error")) {
+                                    status = "VISION ERROR"
+                                    jasminState = JasminState.ERROR
+                                } else if (voiceEnabled) {
+                                    status = "JASMIN IS SPEAKING"
+                                    jasminState = JasminState.SPEAKING
+                                    speaking = true
+                                    currentAssistantSpeech = answer
+                                    val speechError = speakRequest(context, answer, playbackController)
+                                    speaking = false
+                                    currentAssistantSpeech = ""
+                                    if (speechError == null || speechError == "__INTERRUPTED__") {
+                                        status = if (speechError == "__INTERRUPTED__") "VOICE INTERRUPTED" else "VOICE COMPLETED"
+                                        jasminState = JasminState.IDLE
+                                    } else {
+                                        status = "VOICE ERROR"
+                                        jasminState = JasminState.ERROR
+                                        voiceError = speechError
+                                    }
+                                } else {
+                                    status = "RESPONSE RECEIVED"
+                                    jasminState = JasminState.IDLE
+                                }
+                            }
+                        }
                     )
 
                     "Chat" -> ChatScreen(
@@ -2972,6 +3013,47 @@ private suspend fun chatRequest(
 
         } catch (e: Exception) {
             "Connection error: ${e.message ?: "Cannot reach backend"}"
+        } finally {
+            connection?.disconnect()
+        }
+    }
+
+
+// Gemini image understanding for a camera or gallery frame.
+private suspend fun visionRequest(imageBytes: ByteArray, question: String): String =
+    withContext(Dispatchers.IO) {
+        var connection: HttpURLConnection? = null
+        try {
+            val url = URL("${BuildConfig.JASMIN_API_BASE_URL.trimEnd('/')}/api/vision")
+            val conn = url.openConnection() as HttpURLConnection
+            connection = conn
+            conn.requestMethod = "POST"
+            conn.connectTimeout = 20000
+            conn.readTimeout = 90000
+            conn.doOutput = true
+            conn.setRequestProperty("Content-Type", "application/json")
+
+            val encodedImage = Base64.encodeToString(imageBytes, Base64.NO_WRAP)
+            val payload = org.json.JSONObject()
+                .put("imageBase64", encodedImage)
+                .put("question", question)
+                .toString()
+                .toByteArray(Charsets.UTF_8)
+            conn.outputStream.use { it.write(payload) }
+
+            val responseCode = conn.responseCode
+            val stream = if (responseCode in 200..299) conn.inputStream
+                else conn.errorStream ?: throw Exception("HTTP $responseCode")
+            val body = stream.bufferedReader().use { it.readText() }
+            if (responseCode !in 200..299) {
+                val message = try { org.json.JSONObject(body).optString("error") } catch (_: Exception) { body }
+                "Connection error: HTTP $responseCode - $message"
+            } else {
+                org.json.JSONObject(body).optString("reply")
+                    .ifBlank { "ছবিটি বুঝতে পারিনি। আরেকটি পরিষ্কার ছবি দাও।" }
+            }
+        } catch (e: Exception) {
+            "Connection error: ${e.message ?: "Cannot reach vision backend"}"
         } finally {
             connection?.disconnect()
         }
