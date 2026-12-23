@@ -37,11 +37,12 @@ class JasminLiveMicService : Service() {
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         when (intent?.action) {
-            ACTION_STOP -> {
+            ACTION_STOP, JasminVoiceNotification.ACTION_END -> {
                 stopEngine(); stopForeground(STOP_FOREGROUND_REMOVE); stopSelf(); return START_NOT_STICKY
             }
-            ACTION_SET_MUTED -> {
-                muted = intent.getBooleanExtra(EXTRA_MUTED, false)
+            ACTION_SET_MUTED, JasminVoiceNotification.ACTION_MUTE -> {
+                val requestedMuted = intent.hasExtra(EXTRA_MUTED)
+                muted = if (requestedMuted) intent.getBooleanExtra(EXTRA_MUTED, false) else !muted
                 engine?.setMuted(muted)
                 JasminVoiceNotification.show(this, muted)
                 publish(EVENT_STATUS, if (muted) "MICROPHONE MUTED" else "LISTENING...")
