@@ -367,6 +367,9 @@ private fun JasminScreen(
             ).find(message)
 
 
+            val clickTextMatch = Regex("""(?:tap|click|open|চাপো|খোলো)\\s+(?:the\\s+)?(?:button\\s+)?(.+)""", RegexOption.IGNORE_CASE).find(message)
+            val typeTextMatch = Regex("""(?:type|লিখো|টাইপ করো)\\s+(.+)""", RegexOption.IGNORE_CASE).find(message)
+            val longPressMatch = Regex("""(?:long press|দীর্ঘক্ষণ চাপো)\\s+(\\d{1,4})\\s*[, ]\\s*(\\d{1,4})""", RegexOption.IGNORE_CASE).find(message)
             val callMatch = Regex("""(?:call|phone|কল করো|ফোন করো|ফোন লাগাও)\s+(.+)""", RegexOption.IGNORE_CASE).find(message)
             val normalizedDigits = message.map { ch -> when (ch) { '০' -> '0'; '১' -> '1'; '২' -> '2'; '৩' -> '3'; '৪' -> '4'; '৫' -> '5'; '৬' -> '6'; '৭' -> '7'; '৮' -> '8'; '৯' -> '9'; else -> ch } }.joinToString("")
             val alarmMatch = Regex("""(?:set an alarm|set alarm|alarm|অ্যালার্ম|এলার্ম)\s*(?:for|at|দাও|দিয়ে দাও)?\s*(\d{1,2})(?::(\d{2}))?\s*(am|pm)?""", RegexOption.IGNORE_CASE).find(normalizedDigits)
@@ -403,6 +406,39 @@ private fun JasminScreen(
                         pendingDeviceAction = PendingDeviceAction("alarm", "", hour, minute)
                         "তুমি কি %02d:%02d সময়ে অ্যালার্ম সেট করতে চাও? নিশ্চিত করলে Clock app খুলবে।".format(hour, minute)
                     }
+                }
+
+
+                lower == "go back" || lower == "back" || message == "পেছনে যাও" || message == "ব্যাক" -> {
+                    if (service?.pressBack() == true) "ঠিক আছে। Back করা হয়েছে।" else "Back action করা যায়নি।"
+                }
+
+                lower == "go home" || lower == "home screen" || message == "হোমে যাও" || message == "হোম স্ক্রিনে যাও" -> {
+                    if (service?.pressHome() == true) "ঠিক আছে। Home screen খুলেছি।" else "Home action করা যায়নি।"
+                }
+
+                lower.contains("open notifications") || message.contains("নোটিফিকেশন খোলো") -> {
+                    if (service?.openNotifications() == true) "Notification panel খুলেছি।" else "Notification panel খোলা যায়নি।"
+                }
+
+                lower.contains("open quick settings") || message.contains("কুইক সেটিংস খোলো") -> {
+                    if (service?.openQuickSettings() == true) "Quick Settings খুলেছি।" else "Quick Settings খোলা যায়নি।"
+                }
+
+                longPressMatch != null -> {
+                    val x = longPressMatch.groupValues[1].toFloat()
+                    val y = longPressMatch.groupValues[2].toFloat()
+                    if (service?.longPressScreen(x, y) == true) "দীর্ঘক্ষণ চাপার gesture পাঠিয়েছি।" else "Long press করা যায়নি। Accessibility চালু আছে কি দেখো।"
+                }
+
+                typeTextMatch != null -> {
+                    val value = typeTextMatch.groupValues[1].trim()
+                    if (service?.setTextOnFocusedField(value) == true) "লেখাটি বর্তমান Text field-এ বসিয়েছি।" else "কোনো Text field Focus করা নেই। আগে যে ঘরে লিখতে চাও সেখানে Tap করো।"
+                }
+
+                clickTextMatch != null && !clickTextMatch.groupValues[1].trim().matches(Regex("""\\d{1,4}\\s*[, ]\\s*\\d{1,4}""")) -> {
+                    val target = clickTextMatch.groupValues[1].trim().trimEnd('.', '!', '?')
+                    if (service?.clickText(target) == true) "স্ক্রিনে '$target' লেখা বোতাম বা আইটেমে Tap করেছি।" else "স্ক্রিনে '$target' নামে ক্লিকযোগ্য আইটেম পাইনি।"
                 }
 
                 tapMatch != null -> {
