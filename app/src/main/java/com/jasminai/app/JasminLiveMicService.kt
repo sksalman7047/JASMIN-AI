@@ -26,6 +26,7 @@ class JasminLiveMicService : Service() {
         const val EXTRA_MUTED = "muted"
         const val EVENT_STATUS = "status"
         const val EVENT_SPEECH_STARTED = "speech_started"
+        const val EVENT_PARTIAL = "partial"
         const val EVENT_FINAL = "final"
         const val EVENT_ERROR = "error"
         const val EVENT_STOPPED = "stopped"
@@ -70,7 +71,7 @@ class JasminLiveMicService : Service() {
         }
         val live = BengaliLiveSpeechEngine(
             context = applicationContext,
-            onPartial = { },
+            onPartial = { text -> publish(EVENT_PARTIAL, text) },
             onSpeechStarted = { publish(EVENT_SPEECH_STARTED, "") },
             onFinal = { text -> publish(EVENT_FINAL, text) },
             onStatus = { text -> publish(EVENT_STATUS, text) },
