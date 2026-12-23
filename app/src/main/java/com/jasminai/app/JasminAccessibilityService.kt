@@ -25,7 +25,10 @@ class JasminAccessibilityService : AccessibilityService() {
 
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
         if (event == null) return
-        if (event.packageName?.toString() == packageName) return
+        if (event.packageName?.toString() == packageName) {
+            lastScreenText = ""
+            return
+        }
 
         try {
             val text = StringBuilder()
@@ -41,9 +44,7 @@ class JasminAccessibilityService : AccessibilityService() {
                 }
             }
 
-            if (text.isNotEmpty()) {
-                lastScreenText = text.toString().take(12000)
-            }
+            lastScreenText = text.toString().trim().take(12000)
         } catch (_: Exception) {
         }
     }
@@ -88,27 +89,21 @@ class JasminAccessibilityService : AccessibilityService() {
     fun readScreen(): String {
         return try {
             val root = rootInActiveWindow
-            if (root != null) {
-                val output = StringBuilder()
-                collectText(root, output)
-                val current = output.toString().trim().take(12000)
-                if (current.isNotBlank()) {
-                    lastScreenText = current
-                    current
-                } else {
-                    lastScreenText.ifBlank { "স্ক্রিনের কোনো তথ্য পাওয়া যায়নি।" }
-                }
-            } else {
-                lastScreenText.ifBlank { "স্ক্রিনের কোনো তথ্য পাওয়া যায়নি।" }
-            }
+                ?: return "স্ক্রিনের কোনো তথ্য পাওয়া যায়নি।"
+            val output = StringBuilder()
+            collectText(root, output)
+            val current = output.toString().trim().take(12000)
+            lastScreenText = current
+            current.ifBlank { "স্ক্রিনের কোনো তথ্য পাওয়া যায়নি।" }
         } catch (_: Exception) {
-            lastScreenText.ifBlank { "স্ক্রিনের কোনো তথ্য পাওয়া যায়নি।" }
+            "স্ক্রিনের কোনো তথ্য পাওয়া যায়নি।"
         }
     }
 
     fun tapScreen(x: Float, y: Float): Boolean {
         val path = Path().apply {
             moveTo(x, y)
+            lineTo(x + 1f, y + 1f)
         }
 
         val gesture = GestureDescription.Builder()
@@ -204,7 +199,10 @@ class JasminAccessibilityService : AccessibilityService() {
     fun openQuickSettings(): Boolean = performGlobalAction(GLOBAL_ACTION_QUICK_SETTINGS)
 
     fun longPressScreen(x: Float, y: Float): Boolean {
-        val path = Path().apply { moveTo(x, y) }
+        val path = Path().apply {
+            moveTo(x, y)
+            lineTo(x + 1f, y + 1f)
+        }
         val gesture = GestureDescription.Builder()
             .addStroke(GestureDescription.StrokeDescription(path, 0, 900))
             .build()
