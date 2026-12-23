@@ -367,7 +367,7 @@ private fun JasminScreen(
             ).find(message)
 
 
-            val appLaunchMatch = Regex("""(?:open|launch|start|খোলো|চালু করো|ওপেন করো)\\s+(?:the\\s+)?(.+?)(?:\\s+app)?$""", RegexOption.IGNORE_CASE).find(message)
+            val appLaunchMatch = Regex("""(?:open|launch|start|খোলো|চালু করো|ওপেন করো)\s+(?:the\s+)?(.+?)(?:\s+app)?$""", RegexOption.IGNORE_CASE).find(message)
             val clickTextMatch = Regex("""(?:tap|click|open|চাপো|খোলো)\s+(?:the\s+)?(?:button\s+)?(.+)""", RegexOption.IGNORE_CASE).find(message)
             val typeTextMatch = Regex("""(?:type|লিখো|টাইপ করো)\s+(.+)""", RegexOption.IGNORE_CASE).find(message)
             val longPressMatch = Regex("""(?:long press|দীর্ঘক্ষণ চাপো)\s+(\d{1,4})\s*[, ]\s*(\d{1,4})""", RegexOption.IGNORE_CASE).find(message)
@@ -1158,6 +1158,7 @@ private fun JasminScreen(
                         onMic = { startListening() },
                         onVoiceToggle = { voiceEnabled = !voiceEnabled },
                         onChat = { selectedTab = "Chat" },
+                        onSettings = { selectedTab = "Permissions" },
                         onCamera = {
                             try {
                                 context.startActivity(Intent(android.provider.MediaStore.ACTION_IMAGE_CAPTURE))
@@ -1426,6 +1427,7 @@ private fun HomeScreen(
     onMic: () -> Unit,
     onVoiceToggle: () -> Unit,
     onChat: () -> Unit,
+    onSettings: () -> Unit,
     onCamera: () -> Unit,
     onQuickAction: (String) -> Unit
 ) {
@@ -1461,9 +1463,9 @@ private fun HomeScreen(
                 )
                 OrbControlButton(
                     icon = "⋮",
-                    label = "MORE",
+                    label = "SETTINGS",
                     active = false,
-                    onClick = { onQuickAction("Open JASMIN settings") }
+                    onClick = onSettings
                 )
             }
         }
