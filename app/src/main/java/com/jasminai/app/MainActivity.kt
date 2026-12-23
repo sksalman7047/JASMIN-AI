@@ -1082,7 +1082,10 @@ private fun JasminScreen(
                 )
                 .statusBarsPadding()
         ) {
-            Header()
+            Header(
+                onProfile = { selectedTab = "Profile" },
+                onSettings = { selectedTab = "Permissions" }
+            )
 
             Box(
                 modifier = Modifier
@@ -1233,49 +1236,57 @@ private fun JasminScreen(
 }
 
 @Composable
-private fun Header() {
+private fun Header(
+    onProfile: () -> Unit,
+    onSettings: () -> Unit
+) {
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(horizontal = 19.dp, vertical = 13.dp),
-        verticalAlignment = Alignment.CenterVertically
+            .padding(horizontal = 22.dp, vertical = 12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.SpaceBetween
     ) {
         Box(
             modifier = Modifier
-                .size(45.dp)
-                .clip(RoundedCornerShape(15.dp))
-                .background(
-                    Brush.linearGradient(
-                        listOf(Color(0xFF14568B), Color(0xFF071B38))
-                    )
-                )
-                .border(1.dp, Cyan.copy(alpha = 0.5f), RoundedCornerShape(15.dp)),
+                .size(42.dp)
+                .clip(CircleShape)
+                .background(Color(0xFF111820))
+                .border(1.dp, Color(0xFF5B6670), CircleShape)
+                .clickable(onClick = onProfile),
             contentAlignment = Alignment.Center
         ) {
-            Text("✿", color = Cyan, fontSize = 28.sp)
+            Text("⌂", color = Color(0xFFE5E9ED), fontSize = 22.sp)
         }
 
-        Spacer(Modifier.width(11.dp))
-
-        Column(Modifier.weight(1f)) {
+        Box(
+            modifier = Modifier
+                .clip(RoundedCornerShape(22.dp))
+                .background(Color(0xFF171C22))
+                .border(1.dp, Color(0xFF303941), RoundedCornerShape(22.dp))
+                .padding(horizontal = 22.dp, vertical = 8.dp),
+            contentAlignment = Alignment.Center
+        ) {
             Text(
-                "JASMIN AI",
-                color = Color.White,
-                fontSize = 19.sp,
-                fontWeight = FontWeight.Bold,
-                letterSpacing = 2.sp
-            )
-            Text(
-                "YOUR AI COMPANION",
-                color = Muted,
-                fontSize = 8.sp,
-                letterSpacing = 1.6.sp
+                "JASMIN",
+                color = Color(0xFFE7EBEF),
+                fontSize = 11.sp,
+                letterSpacing = 2.2.sp,
+                fontWeight = FontWeight.Medium
             )
         }
 
-        HudIcon("◉")
-        Spacer(Modifier.width(9.dp))
-        HudIcon("●")
+        Box(
+            modifier = Modifier
+                .size(42.dp)
+                .clip(CircleShape)
+                .background(Color(0xFF111820))
+                .border(1.dp, Color(0xFF5B6670), CircleShape)
+                .clickable(onClick = onSettings),
+            contentAlignment = Alignment.Center
+        ) {
+            Text("⚙", color = Color(0xFFE5E9ED), fontSize = 20.sp)
+        }
     }
 }
 
@@ -1376,356 +1387,214 @@ private fun HomeScreen(
     Column(
         modifier = Modifier
             .fillMaxSize()
-            .verticalScroll(rememberScrollState())
-            .padding(horizontal = 19.dp)
+            .background(
+                Brush.verticalGradient(
+                    listOf(
+                        Color(0xFF090C10),
+                        Color(0xFF05080C),
+                        Color(0xFF020407)
+                    )
+                )
+            )
+            .padding(horizontal = 20.dp),
+        horizontalAlignment = Alignment.CenterHorizontally
     ) {
-        Spacer(Modifier.height(8.dp))
-
-        HudPanel(Modifier.fillMaxWidth()) {
-            Column(Modifier.padding(17.dp)) {
-                Text(
-                    "WELCOME BACK",
-                    color = Cyan,
-                    fontSize = 9.sp,
-                    letterSpacing = 2.5.sp
-                )
-                Spacer(Modifier.height(7.dp))
-                Text(
-                    "Hello, Salman",
-                    color = Color.White,
-                    fontSize = 25.sp,
-                    fontWeight = FontWeight.Bold
-                )
-                Text(
-                    "I'm Jasmin, your AI assistant.",
-                    color = Muted,
-                    fontSize = 13.sp
-                )
-                Spacer(Modifier.height(5.dp))
-                Text(
-                    "How can I help you today?",
-                    color = Color(0xFFB9D7EA),
-                    fontSize = 12.sp
-                )
-            }
-        }
-
-        Spacer(Modifier.height(7.dp))
+        Spacer(Modifier.weight(0.14f))
 
         Box(
-            Modifier
+            modifier = Modifier
                 .fillMaxWidth()
-                .height(270.dp),
+                .weight(1f),
             contentAlignment = Alignment.Center
         ) {
-            AiCore(state = state, coreSize = 218.dp)
+            AiCore(
+                state = state,
+                coreSize = 286.dp
+            )
         }
 
         Text(
-            status,
-            color = if (state == JasminState.ERROR) {
-                Color(0xFFFF7777)
-            } else {
-                Cyan
+            when (state) {
+                JasminState.LISTENING -> "LISTENING"
+                JasminState.THINKING -> "THINKING"
+                JasminState.SPEAKING -> "SPEAKING"
+                JasminState.ERROR -> "VOICE ERROR"
+                else -> "TAP THE MIC TO START"
             },
+            color = if (state == JasminState.ERROR) Color(0xFFFF7885) else Color(0xFFB8C0C8),
             fontSize = 10.sp,
-            letterSpacing = 2.sp,
-            textAlign = TextAlign.Center,
-            modifier = Modifier.fillMaxWidth()
+            letterSpacing = 2.1.sp,
+            textAlign = TextAlign.Center
         )
 
-        Spacer(Modifier.height(14.dp))
+        Spacer(Modifier.height(20.dp))
 
-        Button(
-            onClick = onMic,
-            enabled = state != JasminState.THINKING && state != JasminState.SPEAKING,
+        Box(
             modifier = Modifier
-                .align(Alignment.CenterHorizontally)
-                .width(190.dp)
-                .height(48.dp),
-            shape = RoundedCornerShape(24.dp),
-            colors = ButtonDefaults.buttonColors(
-                containerColor = Color(0xFF087EBA),
-                disabledContainerColor = Color(0xFF17435E)
-            )
-        ) {
-            Text(
-                if (state == JasminState.LISTENING) "LISTENING..." else "✦  TAP TO TALK",
-                color = Color.White,
-                fontSize = 12.sp,
-                fontWeight = FontWeight.Bold,
-                letterSpacing = 1.2.sp
-            )
-        }
-
-        Spacer(Modifier.height(16.dp))
-
-        HudPanel(Modifier.fillMaxWidth()) {
-            Row(
-                Modifier
-                    .fillMaxWidth()
-                    .padding(15.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Column(Modifier.weight(1f)) {
-                    Text(
-                        "HEY JARVIS WAKE WORD",
-                        color = Color.White,
-                        fontSize = 12.sp,
-                        fontWeight = FontWeight.Bold
-                    )
-                    Text(
-                        if (wakeListening) {
-                            "Microphone listening is ON"
-                        } else {
-                            "Tap to enable background listening"
-                        },
-                        color = Muted,
-                        fontSize = 10.sp
-                    )
-                }
-
-                Button(
-                    onClick = onWakeToggle,
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = if (wakeListening) {
-                            Color(0xFF9D3345)
-                        } else {
-                            Color(0xFF087EBA)
-                        }
-                    )
-                ) {
-                    Text(
-                        if (wakeListening) "STOP" else "START",
-                        color = Color.White
-                    )
-                }
-            }
-        }
-
-        Spacer(Modifier.height(13.dp))
-
-        Row(
-            Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Text(
-                "QUICK ACCESS",
-                color = Muted,
-                fontSize = 10.sp,
-                letterSpacing = 2.sp,
-                modifier = Modifier.weight(1f)
-            )
-            TextButton(onClick = onVoiceToggle) {
-                Text(
-                    if (voiceEnabled) "VOICE ON" else "VOICE OFF",
-                    color = if (voiceEnabled) Cyan else Muted,
-                    fontSize = 10.sp
-                )
-            }
-        }
-
-        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                ActionCard(
-                    Modifier.weight(1f),
-                    "✧",
-                    "CHAT",
-                    "Ask anything",
-                    onClick = onChat
-                )
-                ActionCard(
-                    Modifier.weight(1f),
-                    "▧",
-                    "IMAGES",
-                    "Explore image ideas",
-                    onClick = {
-                        onQuickAction(
-                            "Help me create an image concept and write a detailed image prompt."
+                .fillMaxWidth()
+                .height(1.dp)
+                .background(
+                    Brush.horizontalGradient(
+                        listOf(
+                            Color.Transparent,
+                            Color(0xFF69737D).copy(alpha = 0.7f),
+                            Color.Transparent
                         )
-                    }
+                    )
                 )
-            }
+        )
 
-            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                ActionCard(
-                    Modifier.weight(1f),
-                    "✎",
-                    "CREATE",
-                    "Write and plan",
-                    onClick = {
-                        onQuickAction("Help me write, design and plan something.")
-                    }
+        Spacer(Modifier.height(12.dp))
+
+        Box(
+            modifier = Modifier
+                .size(62.dp)
+                .clip(CircleShape)
+                .background(
+                    Brush.radialGradient(
+                        listOf(Color(0xFF343B43), Color(0xFF151A20))
+                    )
                 )
-                ActionCard(
-                    Modifier.weight(1f),
-                    "⌘",
-                    "TOOLS",
-                    "Useful AI help",
-                    onClick = {
-                        onQuickAction("What useful things can you help me do?")
-                    }
-                )
-            }
+                .border(1.dp, Color(0xFF69737D), CircleShape)
+                .clickable(enabled = state != JasminState.THINKING && state != JasminState.SPEAKING, onClick = onMic),
+            contentAlignment = Alignment.Center
+        ) {
+            Text(
+                if (state == JasminState.LISTENING) "■" else "♩",
+                color = Color(0xFFE6EBF0),
+                fontSize = 25.sp
+            )
         }
 
         Spacer(Modifier.height(18.dp))
 
-        HudPanel(Modifier.fillMaxWidth()) {
-            Row(
-                Modifier
-                    .fillMaxWidth()
-                    .clickable(onClick = onChat)
-                    .padding(16.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Column(Modifier.weight(1f)) {
-                    Text(
-                        "START A CONVERSATION",
-                        color = Cyan,
-                        fontSize = 10.sp
-                    )
-                    Text(
-                        "Talk or type with Jasmin",
-                        color = Color.White,
-                        fontSize = 14.sp,
-                        fontWeight = FontWeight.SemiBold
-                    )
-                }
-                Text("➜", color = Cyan, fontSize = 24.sp)
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.Center,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text(
+                if (wakeListening) "HEY JASMIN ON" else "HEY JASMIN OFF",
+                color = if (wakeListening) Color(0xFF8FE2CB) else Color(0xFF69737D),
+                fontSize = 9.sp,
+                letterSpacing = 1.3.sp
+            )
+            Spacer(Modifier.width(12.dp))
+            TextButton(onClick = onWakeToggle) {
+                Text(if (wakeListening) "STOP" else "ENABLE", color = Color(0xFFBFC8D0), fontSize = 9.sp)
             }
         }
 
-        Spacer(Modifier.height(16.dp))
+        Text(
+            status,
+            color = Color(0xFF68737D),
+            fontSize = 8.sp,
+            letterSpacing = 1.sp,
+            maxLines = 1
+        )
+
+        Spacer(Modifier.weight(0.18f))
     }
 }
 
 @Composable
 private fun AiCore(state: JasminState, coreSize: Dp) {
-    val infinite = rememberInfiniteTransition(label = "core")
-
-    val rotation by infinite.animateFloat(
-        initialValue = 0f,
-        targetValue = 360f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(16000, easing = LinearEasing)
-        ),
-        label = "rotation"
-    )
-
+    val infinite = rememberInfiniteTransition(label = "silver_orb")
     val pulse by infinite.animateFloat(
-        initialValue = 0.94f,
-        targetValue = if (
-            state == JasminState.LISTENING ||
-            state == JasminState.SPEAKING
-        ) 1.18f else 1.06f,
+        initialValue = 0.97f,
+        targetValue = when (state) {
+            JasminState.LISTENING, JasminState.SPEAKING -> 1.075f
+            JasminState.THINKING -> 1.035f
+            else -> 1.015f
+        },
         animationSpec = infiniteRepeatable(
             animation = tween(
-                if (state == JasminState.THINKING) 800 else 1800,
+                durationMillis = if (state == JasminState.THINKING) 650 else 1900,
                 easing = FastOutSlowInEasing
             ),
             repeatMode = RepeatMode.Reverse
         ),
-        label = "pulse"
+        label = "orb_pulse"
     )
-
-    val coreColor = when (state) {
-        JasminState.ERROR -> Color(0xFFFF5967)
-        JasminState.LISTENING -> Color(0xFF4BFFF0)
-        else -> Cyan
+    val ringAlpha by infinite.animateFloat(
+        initialValue = 0.20f,
+        targetValue = 0.58f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(2200, easing = FastOutSlowInEasing),
+            repeatMode = RepeatMode.Reverse
+        ),
+        label = "orb_ring"
+    )
+    val rim = when (state) {
+        JasminState.ERROR -> Color(0xFFB95A64)
+        JasminState.LISTENING -> Color(0xFF9EDBD7)
+        else -> Color(0xFF9BA6B1)
     }
 
     Box(
         modifier = Modifier.size(coreSize),
         contentAlignment = Alignment.Center
     ) {
-        Canvas(
-            modifier = Modifier
-                .fillMaxSize()
-                .graphicsLayer { rotationZ = rotation }
-        ) {
-            val c = center
-            val radius = size.minDimension / 2f
-
+        Canvas(Modifier.fillMaxSize()) {
+            val r = size.minDimension * 0.485f
             drawCircle(
-                color = coreColor.copy(alpha = 0.10f),
-                radius = radius * 0.96f
+                color = rim.copy(alpha = ringAlpha * 0.20f),
+                radius = r * 0.99f,
+                style = Stroke(width = 1.2.dp.toPx())
             )
             drawCircle(
-                color = coreColor.copy(alpha = 0.55f),
-                radius = radius * 0.87f,
-                style = Stroke(width = 2.dp.toPx())
-            )
-            drawCircle(
-                color = Blue.copy(alpha = 0.85f),
-                radius = radius * 0.72f,
-                style = Stroke(width = 1.5.dp.toPx())
-            )
-            drawCircle(
-                color = coreColor.copy(alpha = 0.65f),
-                radius = radius * 0.57f,
+                color = rim.copy(alpha = ringAlpha),
+                radius = r * 0.91f,
                 style = Stroke(width = 1.dp.toPx())
             )
-            drawArc(
-                color = coreColor,
-                startAngle = 20f,
-                sweepAngle = 75f,
-                useCenter = false,
-                style = Stroke(width = 4.dp.toPx())
+            drawCircle(
+                color = Color(0xFFB9C3CC).copy(alpha = 0.16f),
+                radius = r * 0.84f,
+                style = Stroke(width = 1.dp.toPx())
             )
-            drawArc(
-                color = Blue,
-                startAngle = 195f,
-                sweepAngle = 90f,
-                useCenter = false,
-                style = Stroke(width = 4.dp.toPx())
-            )
-
-            for (i in 0 until 12) {
-                val angle = Math.toRadians(i * 30.0)
-                val x = c.x + kotlin.math.cos(angle).toFloat() * radius * 0.91f
-                val y = c.y + kotlin.math.sin(angle).toFloat() * radius * 0.91f
-
-                drawCircle(
-                    color = coreColor.copy(alpha = 0.85f),
-                    radius = 2.2.dp.toPx(),
-                    center = androidx.compose.ui.geometry.Offset(x, y)
-                )
-            }
         }
 
         Box(
             modifier = Modifier
-                .size(coreSize * 0.48f)
+                .size(coreSize * 0.72f)
                 .graphicsLayer {
                     scaleX = pulse
                     scaleY = pulse
                 }
                 .shadow(
-                    30.dp,
+                    26.dp,
                     CircleShape,
-                    ambientColor = coreColor,
-                    spotColor = Blue
+                    ambientColor = Color(0xFF9DAAB7).copy(alpha = 0.30f),
+                    spotColor = Color(0xFFDFE7EE).copy(alpha = 0.22f)
                 )
                 .background(
                     Brush.radialGradient(
-                        listOf(
-                            Color(0xFFE5FFFF),
-                            coreColor,
-                            Color(0xFF0865C9),
-                            Color(0xFF041B49)
-                        )
+                        colorStops = arrayOf(
+                            0.0f to Color(0xFFFFFFFF),
+                            0.16f to Color(0xFFE9EDF1),
+                            0.42f to Color(0xFFBFC7CF),
+                            0.70f to Color(0xFF707B86),
+                            0.91f to Color(0xFF303943),
+                            1.0f to Color(0xFF151B22)
+                        ),
+                        center = androidx.compose.ui.geometry.Offset(
+                            coreSize.value * 0.21f,
+                            coreSize.value * 0.18f
+                        ),
+                        radius = coreSize.value * 0.58f
                     ),
                     CircleShape
                 )
-                .border(
-                    1.5.dp,
-                    Color.White.copy(alpha = 0.65f),
-                    CircleShape
-                ),
-            contentAlignment = Alignment.Center
+                .border(1.dp, Color(0xFFE7EDF2).copy(alpha = 0.8f), CircleShape)
         ) {
-            Text("✿", color = Color.White, fontSize = 55.sp)
+            Box(
+                Modifier
+                    .align(Alignment.TopStart)
+                    .padding(start = coreSize * 0.15f, top = coreSize * 0.13f)
+                    .size(coreSize * 0.11f)
+                    .background(Color.White.copy(alpha = 0.68f), CircleShape)
+                    .blur(8.dp)
+            )
         }
     }
 }
