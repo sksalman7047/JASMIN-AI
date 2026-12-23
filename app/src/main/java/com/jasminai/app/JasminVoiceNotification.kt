@@ -17,7 +17,8 @@ object JasminVoiceNotification {
 
     @Volatile var onAction: ((String) -> Unit)? = null
 
-    fun build(context: Context, muted: Boolean): Notification { = context.getSystemService(NotificationManager::class.java)
+    fun build(context: Context, muted: Boolean): Notification {
+        val manager = context.getSystemService(NotificationManager::class.java)
         if (Build.VERSION.SDK_INT >= 26) {
             manager.createNotificationChannel(
                 NotificationChannel(CHANNEL, "Jasmin voice controls", NotificationManager.IMPORTANCE_LOW)
