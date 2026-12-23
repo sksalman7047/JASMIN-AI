@@ -367,9 +367,9 @@ private fun JasminScreen(
             ).find(message)
 
 
-            val callMatch = Regex("""(?:call|phone|কল করো|ফোন করো|ফোন লাগাও)\\s+(.+)""", RegexOption.IGNORE_CASE).find(message)
+            val callMatch = Regex("""(?:call|phone|কল করো|ফোন করো|ফোন লাগাও)\s+(.+)""", RegexOption.IGNORE_CASE).find(message)
             val normalizedDigits = message.map { ch -> when (ch) { '০' -> '0'; '১' -> '1'; '২' -> '2'; '৩' -> '3'; '৪' -> '4'; '৫' -> '5'; '৬' -> '6'; '৭' -> '7'; '৮' -> '8'; '৯' -> '9'; else -> ch } }.joinToString("")
-            val alarmMatch = Regex("""(?:set an alarm|set alarm|alarm|অ্যালার্ম|এলার্ম)\\s*(?:for|at|দাও|দিয়ে দাও)?\\s*(\\d{1,2})(?::(\\d{2}))?\\s*(am|pm)?""", RegexOption.IGNORE_CASE).find(normalizedDigits)
+            val alarmMatch = Regex("""(?:set an alarm|set alarm|alarm|অ্যালার্ম|এলার্ম)\s*(?:for|at|দাও|দিয়ে দাও)?\s*(\d{1,2})(?::(\d{2}))?\s*(am|pm)?""", RegexOption.IGNORE_CASE).find(normalizedDigits)
 
             val answer = when {
                 callMatch != null -> {
@@ -591,10 +591,10 @@ private fun JasminScreen(
                 scope.launch {
                     val normalized = spoken.lowercase(Locale.ROOT)
                         .filter { it.isLetterOrDigit() || it.isWhitespace() }
-                        .replace(Regex("\\s+"), " ").trim()
+                        .replace(Regex("\s+"), " ").trim()
                     val assistant = currentAssistantSpeech.lowercase(Locale.ROOT)
                         .filter { it.isLetterOrDigit() || it.isWhitespace() }
-                        .replace(Regex("\\s+"), " ").trim()
+                        .replace(Regex("\s+"), " ").trim()
                     val echo = speaking && busy && normalized.isNotBlank() &&
                         (assistant.contains(normalized) ||
                             (assistant.length >= 24 && normalized.contains(assistant.take(24))))
@@ -885,10 +885,10 @@ private fun JasminScreen(
                     if (!spoken.isNullOrBlank()) {
                         val normalizedSpoken = spoken.lowercase(Locale.ROOT)
                             .filter { it.isLetterOrDigit() || it.isWhitespace() }
-                            .replace(Regex("\\s+"), " ").trim()
+                            .replace(Regex("\s+"), " ").trim()
                         val normalizedAssistant = currentAssistantSpeech.lowercase(Locale.ROOT)
                             .filter { it.isLetterOrDigit() || it.isWhitespace() }
-                            .replace(Regex("\\s+"), " ").trim()
+                            .replace(Regex("\s+"), " ").trim()
                         val matchesJasminEcho = speaking && busy &&
                             normalizedSpoken.isNotBlank() &&
                             normalizedAssistant.contains(normalizedSpoken)
@@ -903,7 +903,7 @@ private fun JasminScreen(
                             .lowercase()
                             .trim()
                             .filter { it.isLetterOrDigit() || it.isWhitespace() }
-                            .replace(Regex("\\s+"), " ")
+                            .replace(Regex("\s+"), " ")
 
                         val shouldStopVoice =
                             stopCommand == "stop" ||
@@ -964,10 +964,10 @@ private fun JasminScreen(
                     if (speaking && busy && !bargeInDetected && partial.length >= 2) {
                         val heard = partial.lowercase(Locale.ROOT)
                             .filter { it.isLetterOrDigit() || it.isWhitespace() }
-                            .replace(Regex("\\s+"), " ").trim()
+                            .replace(Regex("\s+"), " ").trim()
                         val assistantText = currentAssistantSpeech.lowercase(Locale.ROOT)
                             .filter { it.isLetterOrDigit() || it.isWhitespace() }
-                            .replace(Regex("\\s+"), " ").trim()
+                            .replace(Regex("\s+"), " ").trim()
                         if (heard.isNotBlank() && !assistantText.contains(heard)) {
                             bargeInDetected = true
                             playbackController.stop()
@@ -1179,12 +1179,8 @@ private fun JasminScreen(
                                         putExtra(AlarmClock.EXTRA_SKIP_UI, false)
                                     }
                                 }
-                                if (actionIntent.resolveActivity(context.packageManager) != null) {
-                                    context.startActivity(actionIntent)
-                                    status = if (deviceAction.kind == "call") "PHONE APP OPENED" else "CLOCK APP OPENED"
-                                } else {
-                                    status = if (deviceAction.kind == "call") "NO PHONE APP FOUND" else "NO CLOCK APP FOUND"
-                                }
+                                context.startActivity(actionIntent)
+                                status = if (deviceAction.kind == "call") "PHONE APP OPENED" else "CLOCK APP OPENED"
                             } catch (e: Exception) {
                                 status = "ACTION FAILED: ${e.message ?: "unknown error"}"
                             }
@@ -2289,7 +2285,7 @@ private suspend fun chatRequest(
                 return@withContext "Connection error: HTTP $responseCode - $body"
             }
 
-            Regex("\"reply\"\\s*:\\s*\"((?:\\\\.|[^\"\\\\])*)\"")
+            Regex("\"reply\"\s*:\s*\"((?:\\\\.|[^\"\\\\])*)\"")
                 .find(body)
                 ?.groupValues
                 ?.get(1)
