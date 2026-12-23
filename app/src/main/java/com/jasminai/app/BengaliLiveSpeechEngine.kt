@@ -151,7 +151,8 @@ class BengaliLiveSpeechEngine(
                 input.read(frame, 0, frame.size, AudioRecord.READ_BLOCKING)
             } catch (e: Exception) {
                 Log.e(TAG, "AudioRecord read failed", e)
-                fail("MIC ERROR: AUDIO_CAPTURE (\${e.javaClass.simpleName}: \${e.message ?: "unknown"})")
+                val detail = e.message?.takeIf { it.isNotBlank() } ?: e.javaClass.simpleName
+                fail("MIC ERROR: AUDIO_CAPTURE ($detail)")
                 break
             }
             if (count <= 0) {
