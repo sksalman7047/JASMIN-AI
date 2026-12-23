@@ -9,7 +9,7 @@ const app = express();
 
 app.set("trust proxy", 1);
 app.use(cors());
-app.use(express.json({ limit: "1mb" }));
+app.use(express.json({ limit: "8mb" }));
 
 app.use("/api", rateLimit({
   windowMs: 60_000,
@@ -83,6 +83,65 @@ app.post("/api/stt", express.raw({
       status: error?.status
     });
     res.status(500).json({ error: "Speech recognition failed on the backend." });
+  }
+});
+
+
+app.post("/api/vision", async (req, res) => {
+  const requestStartedAt = Date.now();
+  try {
+    if (!ai) {
+      return res.status(503).json({ error: "Gemini API key is not configured." });
+    }
+
+    const imageBase64 = String(req.body?.imageBase64 || "");
+    const question = String(req.body?.question || "ছবিতে কী দেখা যাচ্ছে?").trim();
+
+    if (!imageBase64 || imageBase64.length > 6 * 1024 * 1024) {
+      return res.status(400).json({ error: "A valid image under 4.5 MB is required." });
+    }
+
+    const cleanBase64 = imageBase64.replace(/^data:image\\/jpeg;base64,/, "");
+    if (!/^[A-Za-z0-9+/]+={0,2}$/.test(cleanBase64)) {
+      return res.status(400).json({ error: "Image data is not valid base64." });
+    }
+
+    const startedAt = Date.now();
+    const response = await ai.models.generateContent({
+      model: process.env.GEMINI_MODEL || "gemini-3.5-flash-lite",
+      contents: [{
+        role: "user",
+        parts: [
+          { text: question },
+          { inlineData: { mimeType: "image/jpeg", data: cleanBase64 } }
+        ]
+      }],
+      config: {
+        maxOutputTokens: 180,
+        thinkingConfig: { thinkingLevel: "MINIMAL" },
+        systemInstruction: `
+You are Jasmin, a helpful visual assistant created by Salman.
+Look carefully at the supplied image and answer the user's question using only visible evidence.
+Reply in the language used by the question. Support Bengali, Hindi and English.
+Be natural, concise and clear. If an object or text is unclear, say that you cannot identify it confidently.
+Never claim to see details that are not visible. Do not infer sensitive personal attributes.
+        `
+      }
+    });
+
+    console.log("vision timing", {
+      geminiMs: Date.now() - startedAt,
+      totalMs: Date.now() - requestStartedAt
+    });
+
+    res.json({ reply: response.text || "ছবিটি বুঝতে পারিনি। আরেকটি পরিষ্কার ছবি দাও।" });
+  } catch (error) {
+    console.error("vision error", {
+      message: error?.message || String(error),
+      status: error?.status,
+      code: error?.code
+    });
+    res.status(500).json({ error: "Image analysis failed. Check the Gemini backend configuration." });
   }
 });
 
