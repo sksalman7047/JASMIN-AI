@@ -13,12 +13,11 @@ object JasminVoiceNotification {
     const val ACTION_MUTE = "com.jasminai.app.VOICE_MUTE"
     const val ACTION_END = "com.jasminai.app.VOICE_END"
     private const val CHANNEL = "jasmin_voice_controls"
-    private const val ID = 2101
+    const val NOTIFICATION_ID = 2101
 
     @Volatile var onAction: ((String) -> Unit)? = null
 
-    fun show(context: Context, muted: Boolean) {
-        val manager = context.getSystemService(NotificationManager::class.java)
+    fun build(context: Context, muted: Boolean): Notification { = context.getSystemService(NotificationManager::class.java)
         if (Build.VERSION.SDK_INT >= 26) {
             manager.createNotificationChannel(
                 NotificationChannel(CHANNEL, "Jasmin voice controls", NotificationManager.IMPORTANCE_LOW)
@@ -26,8 +25,8 @@ object JasminVoiceNotification {
             )
         }
         fun actionIntent(action: String, request: Int): PendingIntent {
-            val intent = Intent(context, JasminVoiceActionReceiver::class.java).setAction(action)
-            return PendingIntent.getBroadcast(
+            val intent = Intent(context, JasminLiveMicService::class.java).setAction(action)
+            return PendingIntent.getService(
                 context, request, intent,
                 PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
             )
@@ -54,11 +53,15 @@ object JasminVoiceNotification {
                 actionIntent(ACTION_END, 2103)
             ).build())
             .build()
-        manager.notify(ID, notification)
+        return notification
+    }
+
+    fun show(context: Context, muted: Boolean) {
+        context.getSystemService(NotificationManager::class.java).notify(NOTIFICATION_ID, build(context, muted))
     }
 
     fun cancel(context: Context) {
-        context.getSystemService(NotificationManager::class.java).cancel(ID)
+        context.getSystemService(NotificationManager::class.java).cancel(NOTIFICATION_ID)
     }
 }
 
