@@ -528,7 +528,7 @@ private fun JasminScreen(
                             "'$requestedApp' খুলে দিয়েছি।"
                         }
                     } catch (e: Exception) {
-                        "'$requestedApp' খুলতে পারিনি: \${e.message ?: "Android blocked it"}"
+                        "'$requestedApp' খুলতে পারিনি: ${e.message ?: "Android blocked it"}"
                     }
                 }
 
