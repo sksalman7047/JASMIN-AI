@@ -118,17 +118,32 @@ class JasminAccessibilityService : AccessibilityService() {
     }
 
     fun scrollDown(): Boolean {
-        return performSwipe(
-            0.5f, 0.75f,
-            0.5f, 0.30f
-        )
+        val root = rootInActiveWindow
+        if (root != null && performScrollableAction(root, AccessibilityNodeInfo.ACTION_SCROLL_FORWARD)) {
+            return true
+        }
+        return performSwipe(0.5f, 0.78f, 0.5f, 0.28f)
     }
 
     fun scrollUp(): Boolean {
-        return performSwipe(
-            0.5f, 0.30f,
-            0.5f, 0.75f
-        )
+        val root = rootInActiveWindow
+        if (root != null && performScrollableAction(root, AccessibilityNodeInfo.ACTION_SCROLL_BACKWARD)) {
+            return true
+        }
+        return performSwipe(0.5f, 0.28f, 0.5f, 0.78f)
+    }
+
+    // Prefer the app's own scrollable accessibility node (works better with
+    // nested feeds such as YouTube); use a screen swipe only as a fallback.
+    private fun performScrollableAction(
+        node: AccessibilityNodeInfo,
+        action: Int
+    ): Boolean {
+        for (index in 0 until node.childCount) {
+            val child = node.getChild(index) ?: continue
+            if (performScrollableAction(child, action)) return true
+        }
+        return node.isScrollable && node.performAction(action)
     }
 
     private fun performSwipe(
