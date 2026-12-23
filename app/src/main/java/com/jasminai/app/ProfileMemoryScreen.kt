@@ -4,6 +4,8 @@ import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import android.provider.Settings
+import android.speech.tts.TextToSpeech
+import java.util.Locale
 import android.util.Base64
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -42,9 +44,9 @@ import javax.crypto.spec.PBEKeySpec
 import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
 
-private val ProfileCyan = Color(0xFF42E8FF)
-private val ProfileMuted = Color(0xFF89A9C5)
-private val ProfilePanel = Color(0xFF0A1B30)
+private val ProfileCyan = Color(0xFFE2E6EB)
+private val ProfileMuted = Color(0xFFA2A9B1)
+private val ProfilePanel = Color(0xFF24282E)
 
 private object JasminKeyVault {
     private const val PREFS = "jasmin_secure_vault"
@@ -146,7 +148,8 @@ internal fun ProfileMemoryScreen(
     voiceEnabled: Boolean,
     onVoiceToggle: () -> Unit,
     status: String,
-    onMemorySaved: (String) -> Unit
+    onMemorySaved: (String) -> Unit,
+    onClose: () -> Unit
 ) {
     val context = LocalContext.current
     val user = FirebaseAuth.getInstance().currentUser
@@ -171,6 +174,7 @@ internal fun ProfileMemoryScreen(
     var busy by remember { mutableStateOf(false) }
     var message by remember { mutableStateOf("Saved to your account") }
     var hasCloudBackup by remember { mutableStateOf(false) }
+    var backupEnabled by remember { mutableStateOf(false) }
 
     val photoPicker = rememberLauncherForActivityResult(
         ActivityResultContracts.GetContent()
@@ -208,11 +212,11 @@ internal fun ProfileMemoryScreen(
             message = "Sign in with Google before saving."
             return
         }
-        if (apiKey.isNotBlank() && backupPassword.isNotBlank() && backupPassword.length < 8) {
+        if (apiKey.isNotBlank() && backupEnabled && backupPassword.length < 8) {
             message = "Backup Password must be at least 8 characters."
             return
         }
-        if (apiKey.isNotBlank() && backupPassword.isNotBlank() && backupPassword != confirmBackupPassword) {
+        if (apiKey.isNotBlank() && backupEnabled && backupPassword != confirmBackupPassword) {
             message = "Backup Passwords do not match."
             return
         }
@@ -240,7 +244,7 @@ internal fun ProfileMemoryScreen(
         doc.set(profile, SetOptions.merge())
             .addOnSuccessListener {
                 onMemorySaved(memoryText)
-                if (apiKey.isBlank() || backupPassword.isBlank()) {
+                if (apiKey.isBlank() || !backupEnabled) {
                     busy = false
                     message = "Profile and memory saved to your account."
                 } else {
@@ -335,166 +339,317 @@ internal fun ProfileMemoryScreen(
             }
     }
 
+    fun previewVoiceSample(style: String) {
+        try {
+            lateinit var engine: TextToSpeech
+            engine = TextToSpeech(context) { result ->
+                if (result == TextToSpeech.SUCCESS) {
+                    engine.language = Locale.US
+                    val genderPitch = if (voice == "Female") 1.06f else 0.88f
+                    val stylePitch = when (style) {
+                        "Sweet" -> 1.12f
+                        "Playful" -> 1.18f
+                        else -> 1.0f
+                    }
+                    engine.setPitch(genderPitch * stylePitch)
+                    engine.setSpeechRate(
+                        when (style) {
+                            "Sweet" -> 0.90f
+                            "Playful" -> 1.08f
+                            else -> 0.98f
+                        }
+                    )
+                    engine.speak(
+                        "Hello, I am Jasmin. How can I help you?",
+                        TextToSpeech.QUEUE_FLUSH,
+                        null,
+                        "JASMIN_PROFILE_VOICE_PREVIEW"
+                    )
+                }
+            }
+        } catch (e: Exception) {
+            message = "Voice preview is not available: ${e.message ?: "TTS error"}"
+        }
+    }
+
     Column(
-        Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(18.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp)
+        Modifier.fillMaxSize().background(
+            androidx.compose.ui.graphics.Brush.verticalGradient(
+                listOf(Color(0xFF24282D), Color(0xFF171A1E), Color(0xFF080A0C))
+            )
+        )
     ) {
-        Text("PROFILE & MEMORY", color = ProfileCyan, fontSize = 12.sp, fontWeight = FontWeight.Bold, letterSpacing = 2.sp)
-        Text("Saved to your account", color = ProfileMuted, fontSize = 11.sp)
+        Row(
+            Modifier.fillMaxWidth()
+                .border(1.dp, Color(0xFF3C4249))
+                .padding(horizontal = 18.dp, vertical = 12.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Box(
+                Modifier.size(40.dp).background(Color(0xFF41464D), CircleShape)
+                    .border(1.dp, Color(0xFF767E88), CircleShape),
+                contentAlignment = Alignment.Center
+            ) { Text("♙", color = Color(0xFFE5E9ED), fontSize = 21.sp) }
+            Spacer(Modifier.width(12.dp))
+            Column(Modifier.weight(1f)) {
+                Text("Profile & Memory", color = Color(0xFFF0F2F4), fontSize = 17.sp, fontWeight = FontWeight.SemiBold)
+                Text("Saved to your account", color = ProfileMuted, fontSize = 11.sp)
+            }
+            Box(
+                Modifier.size(38.dp).background(Color(0xFF343940), CircleShape)
+                    .border(1.dp, Color(0xFF68717A), CircleShape)
+                    .clickable(onClick = onClose),
+                contentAlignment = Alignment.Center
+            ) { Text("×", color = Color(0xFFE9EDF1), fontSize = 24.sp) }
+        }
 
-        Surface(color = ProfilePanel, shape = RoundedCornerShape(18.dp), modifier = Modifier.fillMaxWidth()) {
-            Column(Modifier.padding(16.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+        Column(
+            Modifier.weight(1f).verticalScroll(rememberScrollState())
+                .padding(horizontal = 18.dp, vertical = 15.dp),
+            verticalArrangement = Arrangement.spacedBy(13.dp)
+        ) {
+            Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
                 Box(
-                    Modifier.size(76.dp).background(Color(0xFF103B61), CircleShape).border(2.dp, ProfileCyan, CircleShape),
+                    Modifier.size(82.dp)
+                        .background(
+                            androidx.compose.ui.graphics.Brush.verticalGradient(
+                                listOf(Color(0xFF686E76), Color(0xFF3A3F46))
+                            ),
+                            CircleShape
+                        )
+                        .border(1.dp, Color(0xFF959DA6), CircleShape),
                     contentAlignment = Alignment.Center
-                ) {
-                    Text("✿", color = ProfileCyan, fontSize = 40.sp)
-                }
+                ) { Text("♙", color = Color(0xFFE5E9ED), fontSize = 42.sp) }
                 TextButton(onClick = { photoPicker.launch("image/*") }) {
-                    Text("Tap to choose profile photo", color = ProfileCyan)
+                    Text("Tap to choose profile photo", color = ProfileMuted)
                 }
-                OutlinedTextField(value = firstName, onValueChange = { firstName = it }, label = { Text("First Name") }, modifier = Modifier.fillMaxWidth(), singleLine = true)
-                Spacer(Modifier.height(8.dp))
-                OutlinedTextField(value = lastName, onValueChange = { lastName = it }, label = { Text("Last Name") }, modifier = Modifier.fillMaxWidth(), singleLine = true)
-                Spacer(Modifier.height(8.dp))
-                Text("Gender", color = Color.White, modifier = Modifier.align(Alignment.Start))
-                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            }
+
+            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                Column(Modifier.weight(1f)) {
+                    Text("First Name", color = Color(0xFFE3E6EA), fontSize = 12.sp)
+                    Spacer(Modifier.height(5.dp))
+                    OutlinedTextField(
+                        value = firstName,
+                        onValueChange = { firstName = it },
+                        modifier = Modifier.fillMaxWidth(),
+                        singleLine = true,
+                        placeholder = { Text("First name") },
+                        colors = OutlinedTextFieldDefaults.colors(
+                            focusedBorderColor = Color(0xFF929BA5),
+                            unfocusedBorderColor = Color(0xFF525A63),
+                            focusedTextColor = Color.White,
+                            unfocusedTextColor = Color.White
+                        )
+                    )
+                }
+                Column(Modifier.weight(1f)) {
+                    Text("Last Name", color = Color(0xFFE3E6EA), fontSize = 12.sp)
+                    Spacer(Modifier.height(5.dp))
+                    OutlinedTextField(
+                        value = lastName,
+                        onValueChange = { lastName = it },
+                        modifier = Modifier.fillMaxWidth(),
+                        singleLine = true,
+                        placeholder = { Text("e.g. Carter") },
+                        colors = OutlinedTextFieldDefaults.colors(
+                            focusedBorderColor = Color(0xFF929BA5),
+                            unfocusedBorderColor = Color(0xFF525A63),
+                            focusedTextColor = Color.White,
+                            unfocusedTextColor = Color.White
+                        )
+                    )
+                }
+            }
+
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    Text("♩  Voice: $voice", color = Color(0xFFE3E6EA), fontSize = 13.sp, modifier = Modifier.weight(1f))
+                    Text("Leda", color = ProfileMuted, fontSize = 11.sp)
+                }
+                Row(
+                    Modifier.fillMaxWidth().clip(RoundedCornerShape(13.dp))
+                        .background(Color(0xFF343940)).padding(4.dp),
+                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
                     listOf("Male", "Female").forEach { option ->
-                        FilterChip(selected = gender == option, onClick = { gender = option }, label = { Text(option) })
+                        Box(
+                            Modifier.weight(1f).clip(RoundedCornerShape(10.dp))
+                                .background(if (voice == option) Color(0xFF777E87) else Color.Transparent)
+                                .clickable { voice = option }.padding(vertical = 11.dp),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text(option, color = if (voice == option) Color.White else Color(0xFFB8BEC6), fontSize = 13.sp)
+                        }
+                    }
+                }
+                Row(horizontalArrangement = Arrangement.spacedBy(7.dp)) {
+                    listOf("Classic", "Sweet", "Playful").forEach { option ->
+                        val selected = voiceStyle == option
+                        Row(
+                            Modifier.weight(1f).clip(RoundedCornerShape(11.dp))
+                                .background(if (selected) Color(0xFF214A40) else Color(0xFF343940))
+                                .border(1.dp, if (selected) Color(0xFF44C49C) else Color(0xFF555D66), RoundedCornerShape(11.dp))
+                                .clickable {
+                                    voiceStyle = option
+                                    previewVoiceSample(option)
+                                }
+                                .padding(horizontal = 8.dp, vertical = 11.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Text(option, color = if (selected) Color(0xFF8BE0C3) else Color(0xFFD0D5DA), fontSize = 11.sp)
+                            Text("▶", color = if (selected) Color(0xFF8BE0C3) else Color(0xFFB2BAC3), fontSize = 10.sp)
+                        }
                     }
                 }
             }
-        }
 
-        Surface(color = ProfilePanel, shape = RoundedCornerShape(18.dp), modifier = Modifier.fillMaxWidth()) {
-            Column(Modifier.padding(16.dp)) {
-                Text("VOICE", color = ProfileCyan, fontWeight = FontWeight.Bold)
-                Text("Voice replies", color = Color.White)
-                Switch(checked = voiceEnabled, onCheckedChange = { onVoiceToggle() })
-                Text("Voice", color = ProfileMuted)
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    listOf("Female", "Male").forEach { option ->
-                        FilterChip(selected = voice == option, onClick = { voice = option }, label = { Text(option) })
-                    }
+            Column(verticalArrangement = Arrangement.spacedBy(7.dp)) {
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    Text("⚿  API Key", color = Color(0xFFE3E6EA), fontSize = 13.sp, modifier = Modifier.weight(1f))
+                    Text("Required", color = ProfileMuted, fontSize = 11.sp)
                 }
-                Text("Voice style", color = ProfileMuted)
-                Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
-                    listOf("Classic", "Sweet", "Playful", "Leda").forEach { option ->
-                        FilterChip(selected = voiceStyle == option, onClick = { voiceStyle = option }, label = { Text(option, fontSize = 10.sp) })
-                    }
-                }
-            }
-        }
-
-        Surface(color = ProfilePanel, shape = RoundedCornerShape(18.dp), modifier = Modifier.fillMaxWidth()) {
-            Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text("GOOGLE AI STUDIO API KEY", color = ProfileCyan, fontWeight = FontWeight.Bold)
                 OutlinedTextField(
                     value = apiKey,
                     onValueChange = { apiKey = it },
-                    label = { Text("Required") },
                     modifier = Modifier.fillMaxWidth(),
                     singleLine = true,
+                    placeholder = { Text("Enter your API key") },
                     visualTransformation = if (showApiKey) VisualTransformation.None else PasswordVisualTransformation(),
-                    trailingIcon = { TextButton(onClick = { showApiKey = !showApiKey }) { Text(if (showApiKey) "Hide" else "Show") } }
+                    trailingIcon = {
+                        TextButton(onClick = { showApiKey = !showApiKey }) {
+                            Text(if (showApiKey) "Hide" else "Show", color = ProfileMuted)
+                        }
+                    },
+                    colors = OutlinedTextFieldDefaults.colors(
+                        focusedBorderColor = Color(0xFF929BA5),
+                        unfocusedBorderColor = Color(0xFF525A63),
+                        focusedTextColor = Color.White,
+                        unfocusedTextColor = Color.White
+                    )
                 )
-                OutlinedTextField(
-                    value = backupPassword,
-                    onValueChange = { backupPassword = it },
-                    label = { Text("Backup Password (minimum 8 characters)") },
-                    modifier = Modifier.fillMaxWidth(),
-                    singleLine = true,
-                    visualTransformation = if (showPassword) VisualTransformation.None else PasswordVisualTransformation(),
-                    trailingIcon = { TextButton(onClick = { showPassword = !showPassword }) { Text(if (showPassword) "Hide" else "Show") } }
-                )
-                OutlinedTextField(
-                    value = confirmBackupPassword,
-                    onValueChange = { confirmBackupPassword = it },
-                    label = { Text("Confirm Backup Password") },
-                    modifier = Modifier.fillMaxWidth(),
-                    singleLine = true,
-                    visualTransformation = PasswordVisualTransformation()
-                )
-                Text("The password is never saved. You need it to restore the encrypted backup. This saved key is not yet connected to replace the backend AI key.", color = ProfileMuted, fontSize = 11.sp)
-                Text(
-                    if (hasCloudBackup) "Backed up to your account" else "No cloud backup yet",
-                    color = if (hasCloudBackup) ProfileCyan else ProfileMuted,
-                    fontSize = 11.sp
-                )
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Button(
-                        onClick = {
-                            message = "Save button tapped. Checking account..."
-                            saveAll()
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    TextButton(onClick = {
+                        try {
+                            context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://aistudio.google.com/apikey")))
+                        } catch (_: Exception) { message = "Could not open API key page." }
+                    }) { Text("Get a free key", color = ProfileMuted, fontSize = 10.sp) }
+                    Spacer(Modifier.weight(1f))
+                    TextButton(onClick = {
+                        apiKey = ""
+                        message = "API key cleared from the form. Press Save to remove it from this device."
+                    }) { Text("Clear key", color = ProfileMuted, fontSize = 10.sp) }
+                }
+
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) {
+                        Text("Back up key to my account", color = Color(0xFFE3E6EA), fontSize = 12.sp)
+                        Text("Encrypted backup. Password required to restore.", color = ProfileMuted, fontSize = 10.sp)
+                    }
+                    Switch(checked = backupEnabled, onCheckedChange = { backupEnabled = it })
+                }
+                if (backupEnabled) {
+                    OutlinedTextField(
+                        value = backupPassword,
+                        onValueChange = { backupPassword = it },
+                        label = { Text("Backup password (8+ characters)") },
+                        modifier = Modifier.fillMaxWidth(),
+                        singleLine = true,
+                        visualTransformation = if (showPassword) VisualTransformation.None else PasswordVisualTransformation(),
+                        trailingIcon = {
+                            TextButton(onClick = { showPassword = !showPassword }) {
+                                Text(if (showPassword) "Hide" else "Show")
+                            }
                         },
-                        enabled = !busy,
-                        modifier = Modifier.weight(1f)
-                    ) {
-                        Text(if (busy) "Please wait..." else "Save")
-                    }
-                    OutlinedButton(onClick = { restoreKey() }, enabled = !busy && hasCloudBackup, modifier = Modifier.weight(1f)) {
-                        Text("Restore")
-                    }
+                        colors = OutlinedTextFieldDefaults.colors(
+                            focusedBorderColor = Color(0xFF929BA5),
+                            unfocusedBorderColor = Color(0xFF525A63),
+                            focusedTextColor = Color.White,
+                            unfocusedTextColor = Color.White
+                        )
+                    )
+                    OutlinedTextField(
+                        value = confirmBackupPassword,
+                        onValueChange = { confirmBackupPassword = it },
+                        label = { Text("Confirm backup password") },
+                        modifier = Modifier.fillMaxWidth(),
+                        singleLine = true,
+                        visualTransformation = PasswordVisualTransformation(),
+                        colors = OutlinedTextFieldDefaults.colors(
+                            focusedBorderColor = Color(0xFF929BA5),
+                            unfocusedBorderColor = Color(0xFF525A63),
+                            focusedTextColor = Color.White,
+                            unfocusedTextColor = Color.White
+                        )
+                    )
                 }
                 Text(
-                    message,
-                    color = if (message.contains("failed", ignoreCase = true) ||
-                        message.contains("error", ignoreCase = true)) Color(0xFFFF8585) else ProfileCyan,
-                    fontSize = 12.sp,
-                    textAlign = TextAlign.Center,
-                    modifier = Modifier.fillMaxWidth()
+                    if (hasCloudBackup) "Backed up to your account" else "No cloud backup yet",
+                    color = ProfileMuted,
+                    fontSize = 10.sp
                 )
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                    Button(
+                        onClick = { saveAll() },
+                        enabled = !busy,
+                        modifier = Modifier.weight(1f),
+                        colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFD5DBE2), contentColor = Color(0xFF171B20))
+                    ) { Text(if (busy) "Saving..." else "Save") }
+                    OutlinedButton(onClick = { restoreKey() }, enabled = !busy && hasCloudBackup, modifier = Modifier.weight(1f)) {
+                        Text("Restore", color = Color(0xFFDDE2E7))
+                    }
+                }
+                Text(message, color = if (message.contains("failed", true) || message.contains("error", true)) Color(0xFFFF8585) else ProfileCyan, fontSize = 11.sp)
             }
-        }
 
-        Surface(color = ProfilePanel, shape = RoundedCornerShape(18.dp), modifier = Modifier.fillMaxWidth()) {
-            Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text("ALWAYS REMEMBERED", color = ProfileCyan, fontWeight = FontWeight.Bold)
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text("♧  Memory", color = Color(0xFFE3E6EA), fontSize = 14.sp, modifier = Modifier.weight(1f))
+                    Text("Always remembered", color = ProfileMuted, fontSize = 10.sp)
+                }
                 OutlinedTextField(
                     value = memoryText,
                     onValueChange = { memoryText = it },
                     modifier = Modifier.fillMaxWidth(),
-                    minLines = 4,
-                    placeholder = { Text("Add facts you want Jasmin to remember...") }
+                    minLines = 5,
+                    placeholder = { Text("Add information you want Jasmin to remember...") },
+                    colors = OutlinedTextFieldDefaults.colors(
+                        focusedBorderColor = Color(0xFF929BA5),
+                        unfocusedBorderColor = Color(0xFF525A63),
+                        focusedTextColor = Color.White,
+                        unfocusedTextColor = Color.White
+                    )
                 )
-                Text("Save this memory separately. API backup password is not required.", color = ProfileMuted, fontSize = 11.sp)
-                Button(
-                    onClick = { saveMemoryOnly() },
-                    enabled = !memorySaving,
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Text(if (memorySaving) "Saving..." else "Save Memory")
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    Text("Private memory for this account", color = ProfileMuted, fontSize = 10.sp, modifier = Modifier.weight(1f))
+                    Button(
+                        onClick = { saveMemoryOnly() },
+                        enabled = !memorySaving,
+                        colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFD5DBE2), contentColor = Color(0xFF171B20))
+                    ) { Text(if (memorySaving) "Saving..." else "Save") }
                 }
                 if (memoryMessage.isNotBlank()) {
-                    Text(
-                        memoryMessage,
-                        color = if (memoryMessage.contains("failed", ignoreCase = true)) Color(0xFFFF8585) else ProfileCyan,
-                        fontSize = 12.sp
-                    )
+                    Text(memoryMessage, color = if (memoryMessage.contains("failed", true)) Color(0xFFFF8585) else ProfileCyan, fontSize = 11.sp)
                 }
             }
-        }
 
-        Surface(color = ProfilePanel, shape = RoundedCornerShape(18.dp), modifier = Modifier.fillMaxWidth()) {
-            Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text("CREATED BY SALMAN", color = ProfileCyan, fontWeight = FontWeight.Bold)
-                Text("JASMIN AI Developer", color = Color.White, fontSize = 12.sp)
-                Text("SYSTEM STATUS", color = ProfileMuted, fontSize = 10.sp)
-                Text(status, color = Color.White, fontSize = 12.sp)
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text("Created by Salman · JASMIN AI Developer", color = ProfileMuted, fontSize = 11.sp)
+                Text("SYSTEM STATUS", color = ProfileMuted, fontSize = 9.sp, letterSpacing = 1.2.sp)
+                Text(status, color = Color(0xFFE1E5EA), fontSize = 11.sp)
                 OutlinedButton(
                     onClick = { context.startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)) },
                     modifier = Modifier.fillMaxWidth()
-                ) { Text("Permissions") }
+                ) { Text("Permissions", color = Color(0xFFDDE2E7)) }
                 OutlinedButton(
                     onClick = { context.startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:${context.packageName}"))) },
                     modifier = Modifier.fillMaxWidth()
-                ) { Text("Settings") }
+                ) { Text("App settings", color = Color(0xFFDDE2E7)) }
                 TextButton(onClick = { message = "Report: contact the JASMIN AI developer with the issue details." }) {
-                    Text("Report", color = ProfileMuted)
+                    Text("Report a problem", color = ProfileMuted)
                 }
             }
         }
-
-        Spacer(Modifier.height(12.dp))
     }
 }
