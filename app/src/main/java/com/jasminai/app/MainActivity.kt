@@ -400,9 +400,9 @@ private fun JasminScreen(
 
 
             val appLaunchMatch = Regex(
-                """(?:open|launch|start|খুলে দাও|চালু করো|ওপেন করো|খোলো|khol do|khule dao|chalu koro|kholo|khol|खोल दो|चालू करो|खोलो)\s+(?:the\s+)?(.+?)(?:\s+app)?$|^(.+?)\s+(?:open|launch|start|খোলো|খুলে দাও|চালু করো|ওপেন করো|open koro|khol|khol do|kholo|khule dao|chalu koro|खोलो|खोल दो|चालू करो)$""",
+                """^(?:(?:please\\s+)?(?:open|launch|start|খুলে দাও|খুলে ফেলো|চালু করো|ওপেন করো|খোলো|খুলুন|khol do|khule dao|chalu koro|kholo|khol|खोल दो|चालू करो|खोलो)\\s+(?:the\\s+)?(.+?)|(.+?)\\s+(?:please\\s+)?(?:open|launch|start|খোলো|খুলে দাও|খুলে ফেলো|চালু করো|ওপেন করো|open koro|khol|khol do|kholo|khule dao|chalu koro|खोलो|खोल दो|चालू करो))$""",
                 RegexOption.IGNORE_CASE
-            ).find(message)
+            ).find(message.trim())
             val clickTextMatch = Regex("""(?:tap|click|open|চাপো|খোলো)\s+(?:the\s+)?(?:button\s+)?(.+)""", RegexOption.IGNORE_CASE).find(message)
             val typeTextMatch = Regex("""(?:type|লিখো|টাইপ করো)\s+(.+)""", RegexOption.IGNORE_CASE).find(message)
             val longPressMatch = Regex("""(?:long press|দীর্ঘক্ষণ চাপো)\s+(\d{1,4})\s*[, ]\s*(\d{1,4})""", RegexOption.IGNORE_CASE).find(message)
