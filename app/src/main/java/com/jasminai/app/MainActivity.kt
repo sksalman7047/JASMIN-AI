@@ -374,7 +374,8 @@ private fun JasminScreen(
         status = "JASMIN IS THINKING"
         voiceError = ""
         speechRecognizerError = ""
-        if (!voiceOnlyMode) selectedTab = "Chat"
+        // Voice conversations must stay on the Rox-style Home screen while Jasmin answers.
+        if (!voiceOnlyMode && !continuousVoiceMode) selectedTab = "Chat"
 
         scope.launch {
             val lower = message.lowercase(Locale.ROOT)
