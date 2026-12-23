@@ -431,7 +431,10 @@ httpServer.on("upgrade", (request, socket, head) => {
       try { if (upstream.readyState === WebSocket.OPEN) upstream.close(code, reason); } catch {}
       try { if (client.readyState === WebSocket.OPEN) client.close(code, reason); } catch {}
     };
-    upstream.on("open", () => console.log("Sarvam realtime STT connected"));
+    upstream.on("open", () => {
+      console.log("Sarvam realtime STT connected");
+      if (client.readyState === WebSocket.OPEN) client.send(JSON.stringify({ event: "proxy.ready" }));
+    });
     upstream.on("message", (data, isBinary) => {
       if (client.readyState === WebSocket.OPEN) client.send(data, { binary: isBinary });
     });
