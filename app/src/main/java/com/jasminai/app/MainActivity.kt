@@ -1430,14 +1430,21 @@ private fun HomeScreen(
         modifier = Modifier
             .fillMaxSize()
             .background(
-                Brush.verticalGradient(
-                    listOf(Color(0xFF202329), Color(0xFF111419), Color(0xFF050608), Color.Black)
+                Brush.radialGradient(
+                    colors = listOf(
+                        Color(0xFF30343B),
+                        Color(0xFF1B1F25),
+                        Color(0xFF0B0E12),
+                        Color(0xFF030405)
+                    ),
+                    center = androidx.compose.ui.geometry.Offset(520f, 820f),
+                    radius = 1450f
                 )
             )
-            .padding(horizontal = 24.dp),
+            .padding(horizontal = 22.dp),
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
-        Spacer(Modifier.height(14.dp))
+        Spacer(Modifier.height(26.dp))
         Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
             Row(
                 Modifier.fillMaxWidth(),
@@ -1445,12 +1452,12 @@ private fun HomeScreen(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Box(
-                    Modifier.size(44.dp).clip(CircleShape)
+                    Modifier.size(42.dp).clip(CircleShape)
                         .background(Brush.radialGradient(listOf(Color(0xFF444950), Color(0xFF171A1F))))
                         .border(1.dp, Color(0xFF69717A), CircleShape)
                         .clickable(onClick = onProfile),
                     contentAlignment = Alignment.Center
-                ) { Text("♙", color = Color(0xFFE5E9ED), fontSize = 23.sp) }
+                ) { Icon(Icons.Default.Person, contentDescription = "Profile", tint = Color(0xFFE5E9ED), modifier = Modifier.size(21.dp)) }
 
                 Box {
                     Box(
@@ -1459,13 +1466,13 @@ private fun HomeScreen(
                             .border(1.dp, Color(0xFF69717A), CircleShape)
                             .clickable { menuExpanded = true },
                         contentAlignment = Alignment.Center
-                    ) { Text("⋮", color = Color(0xFFE5E9ED), fontSize = 26.sp) }
+                    ) { Text("⋮", color = Color(0xFFE5E9ED), fontSize = 25.sp) }
                     DropdownMenu(
                         expanded = menuExpanded,
                         onDismissRequest = { menuExpanded = false },
                         modifier = Modifier.background(Color(0xFF20242A))
                     ) {
-                        listOf("Chat", "Explore", "Permissions", "Camera").forEach { item ->
+                        listOf("Camera", "Chat", "Explore", "Permissions").forEach { item ->
                             DropdownMenuItem(
                                 text = { Text(item, color = Color(0xFFE8EDF2)) },
                                 onClick = {
@@ -1484,7 +1491,7 @@ private fun HomeScreen(
                     .padding(horizontal = 24.dp, vertical = 9.dp),
                 contentAlignment = Alignment.Center
             ) {
-                Text("JASMIN", color = Color(0xFFE6E9ED), fontSize = 13.sp, letterSpacing = 2.sp)
+                Text("JASMIN", color = Color(0xFFE6E9ED), fontSize = 13.sp, letterSpacing = 2.4.sp)
             }
         }
 
@@ -1492,7 +1499,7 @@ private fun HomeScreen(
             Modifier.weight(1f).fillMaxWidth(),
             contentAlignment = Alignment.Center
         ) {
-            AiCore(state = state, coreSize = 310.dp)
+            AiCore(state = state, coreSize = 300.dp)
         }
 
         Text(
@@ -1505,11 +1512,11 @@ private fun HomeScreen(
             },
             color = Color(0xFFD8DCE1),
             fontSize = 14.sp,
-            letterSpacing = 0.4.sp
+            letterSpacing = 0.3.sp
         )
-        Spacer(Modifier.height(24.dp))
+        Spacer(Modifier.height(28.dp))
         Box(
-            Modifier.size(82.dp).clip(CircleShape)
+            Modifier.size(78.dp).clip(CircleShape)
                 .background(Brush.radialGradient(listOf(Color(0xFF3B4048), Color(0xFF171A1F))))
                 .border(1.dp, Color(0xFF626A73), CircleShape)
                 .clickable(enabled = state != JasminState.THINKING && state != JasminState.SPEAKING, onClick = onMic),
