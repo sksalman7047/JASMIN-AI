@@ -4,6 +4,8 @@ package com.jasminai.app
 import android.Manifest
 import android.content.Context
 import android.content.Intent
+import android.provider.AlarmClock
+import android.provider.ContactsContract
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
@@ -69,6 +71,8 @@ import com.google.firebase.firestore.SetOptions
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlin.coroutines.resume
 import kotlin.coroutines.resumeWithException
+
+private data class PendingDeviceAction(val kind: String, val target: String, val hour: Int = 0, val minute: Int = 0)
 
 private data class ChatLine(
     val fromUser: Boolean,
@@ -220,6 +224,7 @@ private fun JasminScreen(
     var bargeInDetected by remember { mutableStateOf(false) }
     var pendingBargeInText by remember { mutableStateOf("") }
     var currentAssistantSpeech by remember { mutableStateOf("") }
+    var pendingDeviceAction by remember { mutableStateOf<PendingDeviceAction?>(null) }
 
     LaunchedEffect(Unit) {
         val diagnostics = context.getSharedPreferences("jasmin_voice_diag", Context.MODE_PRIVATE)
@@ -361,7 +366,45 @@ private fun JasminScreen(
                 RegexOption.IGNORE_CASE
             ).find(message)
 
+
+            val callMatch = Regex("""(?:call|phone|কল করো|ফোন করো|ফোন লাগাও)\\s+(.+)""", RegexOption.IGNORE_CASE).find(message)
+            val normalizedDigits = message.map { ch -> when (ch) { '০' -> '0'; '১' -> '1'; '২' -> '2'; '৩' -> '3'; '৪' -> '4'; '৫' -> '5'; '৬' -> '6'; '৭' -> '7'; '৮' -> '8'; '৯' -> '9'; else -> ch } }.joinToString("")
+            val alarmMatch = Regex("""(?:set an alarm|set alarm|alarm|অ্যালার্ম|এলার্ম)\\s*(?:for|at|দাও|দিয়ে দাও)?\\s*(\\d{1,2})(?::(\\d{2}))?\\s*(am|pm)?""", RegexOption.IGNORE_CASE).find(normalizedDigits)
+
             val answer = when {
+                callMatch != null -> {
+                    val target = callMatch.groupValues[1].trim().trimEnd('.', '!', '?')
+                    val digits = target.filter { it.isDigit() || it == '+' }
+                    val phoneNumber = if (digits.length >= 7) digits else {
+                        try {
+                            val uri = Uri.withAppendedPath(ContactsContract.PhoneLookup.CONTENT_FILTER_URI, Uri.encode(target))
+                            context.contentResolver.query(uri, arrayOf(ContactsContract.PhoneLookup.NUMBER), null, null, null)?.use { cursor ->
+                                if (cursor.moveToFirst()) cursor.getString(0) else null
+                            }
+                        } catch (_: Exception) { null }
+                    }
+                    if (phoneNumber.isNullOrBlank()) {
+                        "এই নাম বা নম্বরটি Contacts-এ পেলাম না। নম্বরসহ আবার বলো, অথবা Contacts permission চালু করো।"
+                    } else {
+                        pendingDeviceAction = PendingDeviceAction("call", phoneNumber)
+                        "তুমি কি $target-কে ফোন করতে চাও? নিশ্চিত করলে Phone app খুলবে। শেষবার Call চাপলে কল শুরু হবে।"
+                    }
+                }
+
+                alarmMatch != null -> {
+                    var hour = alarmMatch.groupValues[1].toIntOrNull() ?: -1
+                    val minute = alarmMatch.groupValues[2].toIntOrNull() ?: 0
+                    val ampm = alarmMatch.groupValues[3].lowercase(Locale.ROOT)
+                    if (ampm == "pm" && hour in 1..11) hour += 12
+                    if (ampm == "am" && hour == 12) hour = 0
+                    if (hour !in 0..23 || minute !in 0..59) {
+                        "অ্যালার্মের সময় বুঝতে পারিনি। যেমন বলো: set alarm for 7:30 AM।"
+                    } else {
+                        pendingDeviceAction = PendingDeviceAction("alarm", "", hour, minute)
+                        "তুমি কি %02d:%02d সময়ে অ্যালার্ম সেট করতে চাও? নিশ্চিত করলে Clock app খুলবে।".format(hour, minute)
+                    }
+                }
+
                 tapMatch != null -> {
                     if (service == null) {
                         "স্ক্রিনে Tap করতে হলে আগে Settings থেকে Jasmin Accessibility Service চালু করো।"
@@ -1102,10 +1145,55 @@ private fun JasminScreen(
                 }
             }
 
+
             if (!voiceOnlyMode) {
                 BottomNavigation(
                     selected = selectedTab,
                     onSelect = { selectedTab = it }
+                )
+            }
+
+            val deviceAction = pendingDeviceAction
+            if (deviceAction != null) {
+                AlertDialog(
+                    onDismissRequest = { pendingDeviceAction = null },
+                    title = { Text(if (deviceAction.kind == "call") "Confirm phone call" else "Confirm alarm") },
+                    text = {
+                        Text(
+                            if (deviceAction.kind == "call")
+                                "Open the Phone app for ${deviceAction.target}? Review the number before pressing Call."
+                            else
+                                "Set an alarm for %02d:%02d in your Clock app?".format(deviceAction.hour, deviceAction.minute)
+                        )
+                    },
+                    confirmButton = {
+                        TextButton(onClick = {
+                            try {
+                                val actionIntent = if (deviceAction.kind == "call") {
+                                    Intent(Intent.ACTION_DIAL, Uri.parse("tel:${deviceAction.target}"))
+                                } else {
+                                    Intent(AlarmClock.ACTION_SET_ALARM).apply {
+                                        putExtra(AlarmClock.EXTRA_HOUR, deviceAction.hour)
+                                        putExtra(AlarmClock.EXTRA_MINUTES, deviceAction.minute)
+                                        putExtra(AlarmClock.EXTRA_MESSAGE, "Jasmin reminder")
+                                        putExtra(AlarmClock.EXTRA_SKIP_UI, false)
+                                    }
+                                }
+                                if (actionIntent.resolveActivity(context.packageManager) != null) {
+                                    context.startActivity(actionIntent)
+                                    status = if (deviceAction.kind == "call") "PHONE APP OPENED" else "CLOCK APP OPENED"
+                                } else {
+                                    status = if (deviceAction.kind == "call") "NO PHONE APP FOUND" else "NO CLOCK APP FOUND"
+                                }
+                            } catch (e: Exception) {
+                                status = "ACTION FAILED: ${e.message ?: "unknown error"}"
+                            }
+                            pendingDeviceAction = null
+                        }) { Text("Continue") }
+                    },
+                    dismissButton = {
+                        TextButton(onClick = { pendingDeviceAction = null }) { Text("Cancel") }
+                    }
                 )
             }
         }
