@@ -16,6 +16,11 @@ android {
         applicationId = "com.jasminai.app"
         minSdk = 26
         targetSdk = 35
+        // Build only for the user's 64-bit ARM Android phone to avoid bundling
+        // native libraries for unused CPU architectures.
+        ndk {
+            abiFilters += setOf("arm64-v8a")
+        }
         versionCode = 1
         versionName = "0.1.0"
 
