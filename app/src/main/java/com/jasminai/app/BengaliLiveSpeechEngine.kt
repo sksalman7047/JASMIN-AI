@@ -38,10 +38,10 @@ class BengaliLiveSpeechEngine(
         private const val TAG = "JASMIN_LIVE_ASR"
         private const val SAMPLE_RATE = 16000
         private const val FRAME_SAMPLES = 320 // 20 ms
-        private const val SILENCE_END_FRAMES = 20 // 400 ms
+        private const val SILENCE_END_FRAMES = 25 // 500 ms; preserve quiet word endings
         private const val MIN_SPEECH_FRAMES = 18
-        private const val VOICE_START_FRAMES = 4
-        private const val MIN_VOICED_FRAMES = 8
+        private const val VOICE_START_FRAMES = 3
+        private const val MIN_VOICED_FRAMES = 6
         private const val MAX_SEGMENT_FRAMES = 1000 // 20 seconds
         private const val PRE_ROLL_FRAMES = 15 // 300 ms
     }
@@ -92,7 +92,7 @@ class BengaliLiveSpeechEngine(
 
                 val bufferBytes = maxOf(minBuffer, FRAME_SAMPLES * 2 * 4)
                 val input = AudioRecord(
-                    MediaRecorder.AudioSource.VOICE_COMMUNICATION,
+                    MediaRecorder.AudioSource.VOICE_RECOGNITION,
                     SAMPLE_RATE,
                     AudioFormat.CHANNEL_IN_MONO,
                     AudioFormat.ENCODING_PCM_16BIT,
@@ -118,8 +118,16 @@ class BengaliLiveSpeechEngine(
                         Log.w(TAG, "Noise suppressor unavailable for this session", effectError)
                     }
                 }
-                // Leave AGC disabled: it can amplify distant traffic, fans and room noise
-                // until they cross the speech detector's energy threshold.
+                // AGC can recover quieter speech at a distance. It is enabled only when
+                // the device exposes the hardware effect; validate in real rooms because
+                // some devices may also raise ambient noise.
+                if (AutomaticGainControl.isAvailable()) {
+                    try {
+                        gainControl = AutomaticGainControl.create(input.audioSessionId)?.apply { enabled = true }
+                    } catch (effectError: Exception) {
+                        Log.w(TAG, "Automatic gain control unavailable for this session", effectError)
+                    }
+                }
 
                 input.startRecording()
                 Log.i(TAG, "AudioRecord started; AEC=${echoCanceler?.enabled}, NS=${noiseSuppressor?.enabled}, AGC=${gainControl?.enabled}")
@@ -188,13 +196,13 @@ class BengaliLiveSpeechEngine(
             // Be less aggressive: VOICE_COMMUNICATION + device noise suppression can
             // reduce speech RMS substantially on some phones. Keep the adaptive floor
             // bounded so ambient noise cannot permanently raise the speech threshold.
-            val threshold = maxOf(260.0, minOf(560.0, noiseFloor * 1.6))
-            val speechLike = zeroCrossingRate in 0.005..0.45
+            val threshold = maxOf(150.0, minOf(420.0, noiseFloor * 1.35))
+            val speechLike = zeroCrossingRate in 0.004..0.48
             val voice = rms > threshold && speechLike
 
             if (!inSpeech) {
                 if (!voice) {
-                    noiseFloor = (noiseFloor * 0.98) + (minOf(rms, 350.0) * 0.02)
+                    noiseFloor = (noiseFloor * 0.99) + (minOf(rms, 240.0) * 0.01)
                     voiceStartFrames = 0
                 } else {
                     voiceStartFrames++
