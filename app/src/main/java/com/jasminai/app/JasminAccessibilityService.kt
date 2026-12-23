@@ -6,6 +6,7 @@ import android.accessibilityservice.GestureDescription
 import android.graphics.Path
 import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityNodeInfo
+import android.os.Bundle
 
 class JasminAccessibilityService : AccessibilityService() {
 
@@ -147,6 +148,41 @@ class JasminAccessibilityService : AccessibilityService() {
             )
             .build()
 
+        return dispatchGesture(gesture, null, null)
+    }
+
+
+    fun clickText(target: String): Boolean {
+        val root = rootInActiveWindow ?: return false
+        return try {
+            val nodes = root.findAccessibilityNodeInfosByText(target)
+            val node = nodes.firstOrNull { it.isVisibleToUser && (it.isClickable || it.parent?.isClickable == true) }
+            val clickable = if (node?.isClickable == true) node else node?.parent
+            clickable?.performAction(AccessibilityNodeInfo.ACTION_CLICK) == true
+        } catch (_: Exception) { false }
+    }
+
+    fun setTextOnFocusedField(value: String): Boolean {
+        val root = rootInActiveWindow ?: return false
+        return try {
+            val focused = root.findFocus(AccessibilityNodeInfo.FOCUS_INPUT) ?: return false
+            val args = Bundle().apply {
+                putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, value)
+            }
+            focused.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, args)
+        } catch (_: Exception) { false }
+    }
+
+    fun pressBack(): Boolean = performGlobalAction(GLOBAL_ACTION_BACK)
+    fun pressHome(): Boolean = performGlobalAction(GLOBAL_ACTION_HOME)
+    fun openNotifications(): Boolean = performGlobalAction(GLOBAL_ACTION_NOTIFICATIONS)
+    fun openQuickSettings(): Boolean = performGlobalAction(GLOBAL_ACTION_QUICK_SETTINGS)
+
+    fun longPressScreen(x: Float, y: Float): Boolean {
+        val path = Path().apply { moveTo(x, y) }
+        val gesture = GestureDescription.Builder()
+            .addStroke(GestureDescription.StrokeDescription(path, 0, 900))
+            .build()
         return dispatchGesture(gesture, null, null)
     }
 
