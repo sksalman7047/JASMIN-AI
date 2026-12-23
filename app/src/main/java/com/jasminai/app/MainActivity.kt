@@ -27,6 +27,9 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.ui.platform.LocalLifecycleOwner
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
 import androidx.compose.animation.core.*
 import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
@@ -196,6 +199,16 @@ private fun JasminScreen(
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
+    val lifecycleOwner = LocalLifecycleOwner.current
+    var permissionRefresh by remember { mutableIntStateOf(0) }
+
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) permissionRefresh++
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
 
     val lines = remember {
         mutableStateListOf(
@@ -553,6 +566,43 @@ private fun JasminScreen(
                             )
                         }
                     }
+                }
+
+                lower.contains("read my notifications") ||
+                    lower.contains("read notifications") ||
+                    lower.contains("what notifications") ||
+                    message.contains("নোটিফিকেশন পড়ো") ||
+                    message.contains("নোটিফিকেশন পড়ে শোনাও") -> {
+                    if (!JasminNotificationListenerService.connected) {
+                        "Notification access এখনো চালু নেই। Three dots থেকে Notification access চালু করো।"
+                    } else {
+                        val snapshot = JasminNotificationListenerService.snapshot()
+                        if (snapshot.isBlank()) {
+                            "এখনো কোনো সাম্প্রতিক Notification পাওয়া যায়নি।"
+                        } else {
+                            chatRequest(
+                                "The user asked for their recent notifications. Summarize only these captured notification details. Do not invent or expose unrelated data:\\n$snapshot",
+                                conversationHistory.dropLast(1),
+                                savedMemory
+                            )
+                        }
+                    }
+                }
+
+                lower.contains("pause music") || lower.contains("pause song") -> {
+                    if (JasminNotificationListenerService.performMediaAction(context, "pause")) "Music paused." else "No active media session was available."
+                }
+
+                lower.contains("play music") || lower.contains("resume music") -> {
+                    if (JasminNotificationListenerService.performMediaAction(context, "play")) "Music playback started." else "No active media session was available."
+                }
+
+                lower.contains("next song") || lower.contains("next track") -> {
+                    if (JasminNotificationListenerService.performMediaAction(context, "next")) "Skipped to the next track." else "No active media session was available."
+                }
+
+                lower.contains("previous song") || lower.contains("previous track") -> {
+                    if (JasminNotificationListenerService.performMediaAction(context, "previous")) "Went to the previous track." else "No active media session was available."
                 }
 
                 else -> chatRequest(message, conversationHistory.dropLast(1), savedMemory)
@@ -1106,21 +1156,25 @@ private fun JasminScreen(
         }
     }
 
-    val accessibilityAllowed = try {
-        val enabled = Settings.Secure.getString(
-            context.contentResolver,
-            Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES
-        ).orEmpty()
-        enabled.contains(context.packageName, ignoreCase = true) &&
-            enabled.contains("JasminAccessibilityService", ignoreCase = true)
-    } catch (_: Exception) { false }
+    val accessibilityAllowed = remember(permissionRefresh) {
+        try {
+            val enabled = Settings.Secure.getString(
+                context.contentResolver,
+                Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES
+            ).orEmpty()
+            enabled.contains(context.packageName, ignoreCase = true) &&
+                enabled.contains("JasminAccessibilityService", ignoreCase = true)
+        } catch (_: Exception) { false }
+    }
 
-    val notificationAccessAllowed = try {
-        Settings.Secure.getString(
-            context.contentResolver,
-            "enabled_notification_listeners"
-        ).orEmpty().contains(context.packageName, ignoreCase = true)
-    } catch (_: Exception) { false }
+    val notificationAccessAllowed = remember(permissionRefresh) {
+        try {
+            Settings.Secure.getString(
+                context.contentResolver,
+                "enabled_notification_listeners"
+            ).orEmpty().contains(context.packageName, ignoreCase = true)
+        } catch (_: Exception) { false }
+    }
 
     MaterialTheme(
         colorScheme = darkColorScheme(
