@@ -185,13 +185,16 @@ class BengaliLiveSpeechEngine(
                     (frame[i - 1] >= 0 && frame[i] < 0)) crossings++
             }
             val zeroCrossingRate = crossings.toDouble() / (count - 1).coerceAtLeast(1)
-            val threshold = maxOf(700.0, noiseFloor * 3.2)
-            val speechLike = zeroCrossingRate in 0.012..0.32
+            // Be less aggressive: VOICE_COMMUNICATION + device noise suppression can
+            // reduce speech RMS substantially on some phones. Keep the adaptive floor
+            // bounded so ambient noise cannot permanently raise the speech threshold.
+            val threshold = maxOf(260.0, minOf(560.0, noiseFloor * 1.6))
+            val speechLike = zeroCrossingRate in 0.005..0.45
             val voice = rms > threshold && speechLike
 
             if (!inSpeech) {
                 if (!voice) {
-                    noiseFloor = (noiseFloor * 0.96) + (rms * 0.04)
+                    noiseFloor = (noiseFloor * 0.98) + (minOf(rms, 350.0) * 0.02)
                     voiceStartFrames = 0
                 } else {
                     voiceStartFrames++
