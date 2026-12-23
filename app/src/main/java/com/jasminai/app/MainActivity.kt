@@ -418,6 +418,16 @@ private fun JasminScreen(
                     }
                 }
 
+                lower.contains("open notifications") || message.contains("নোটিফিকেশন খোলো") -> {
+                    if (service?.openNotifications() == true) "Notification panel খুলেছি।"
+                    else "Notification panel খোলা যায়নি। Accessibility চালু আছে কি দেখো।"
+                }
+
+                lower.contains("open quick settings") || message.contains("কুইক সেটিংস খোলো") -> {
+                    if (service?.openQuickSettings() == true) "Quick Settings খুলেছি।"
+                    else "Quick Settings খোলা যায়নি। Accessibility চালু আছে কি দেখো।"
+                }
+
                 alarmMatch != null -> {
                     var hour = alarmMatch.groupValues[1].toIntOrNull() ?: -1
                     val minute = alarmMatch.groupValues[2].toIntOrNull() ?: 0
