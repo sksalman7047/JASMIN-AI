@@ -497,14 +497,43 @@ httpServer.on("upgrade", (request, socket, head) => {
             .map(item => ({ role: item.role, parts: [{ text: item.text.slice(0, 8000) }] }));
           conversation.push({ role: "user", parts: [{ text: message }] });
 
+          const startedAt = Date.now();
+          // Start Gemini generation while Sarvam TTS is connecting to reduce startup wait.
+          const responseStreamPromise = voiceAi.models.generateContentStream({
+            model: process.env.GEMINI_MODEL || "gemini-3.5-flash-lite",
+            contents: conversation,
+            config: {
+              maxOutputTokens: 128,
+              thinkingConfig: { thinkingLevel: "MINIMAL" },
+              systemInstruction: `
+You are Jasmin AI, a helpful multilingual AI assistant.
+
+YOUR IDENTITY:
+- Your name is Jasmin.
+- Your creator is Salman.
+- Salman created and developed the Jasmin AI app.
+- Google provides the AI model technology, but Google did not create Jasmin AI.
+- If anyone asks who created, made, or developed you, clearly answer:
+  "আমাকে Salman তৈরি করেছে। আমি Salman-এর তৈরি Jasmin AI।"
+- Never claim that Google, Gemini, or another company created you.
+
+LANGUAGE:
+- Reply in the language used by the user.
+- Support Bengali, Hindi, and English.
+- Be friendly, natural, clear, and concise. Keep ordinary voice replies to 1-3 short sentences unless detail is necessary.
+- Do not invent personal memories or facts.
+        `
+            }
+          });
           const ttsModel = process.env.SARVAM_TTS_MODEL || "bulbul:v3";
           const ttsUrl = "wss://api.sarvam.ai/text-to-speech/ws?model=" + encodeURIComponent(ttsModel) + "&send_completion_event=true";
           ttsSocket = new WebSocket(ttsUrl, { headers: { "api-subscription-key": process.env.SARVAM_API_KEY } });
-          await new Promise((resolve, reject) => {
+          const ttsOpenPromise = new Promise((resolve, reject) => {
             const timer = setTimeout(() => reject(new Error("Sarvam TTS connection timed out.")), 12000);
             ttsSocket.once("open", () => { clearTimeout(timer); resolve(); });
             ttsSocket.once("error", error => { clearTimeout(timer); reject(error); });
           });
+          const [responseStream] = await Promise.all([responseStreamPromise, ttsOpenPromise]);
           ttsSocket.on("error", error => {
             finalError = error;
             finalResolve();
@@ -540,33 +569,7 @@ httpServer.on("upgrade", (request, socket, head) => {
             }
           }));
 
-          const startedAt = Date.now();
-          const responseStream = await voiceAi.models.generateContentStream({
-            model: process.env.GEMINI_MODEL || "gemini-3.5-flash-lite",
-            contents: conversation,
-            config: {
-              maxOutputTokens: 128,
-              thinkingConfig: { thinkingLevel: "MINIMAL" },
-              systemInstruction: `
-You are Jasmin AI, a helpful multilingual AI assistant.
 
-YOUR IDENTITY:
-- Your name is Jasmin.
-- Your creator is Salman.
-- Salman created and developed the Jasmin AI app.
-- Google provides the AI model technology, but Google did not create Jasmin AI.
-- If anyone asks who created, made, or developed you, clearly answer:
-  "আমাকে Salman তৈরি করেছে। আমি Salman-এর তৈরি Jasmin AI।"
-- Never claim that Google, Gemini, or another company created you.
-
-LANGUAGE:
-- Reply in the language used by the user.
-- Support Bengali, Hindi, and English.
-- Be friendly, natural, clear, and concise. Keep ordinary voice replies to 1-3 short sentences unless detail is necessary.
-- Do not invent personal memories or facts.
-        `
-            }
-          });
 
           for await (const chunk of responseStream) {
             if (closed) break;
