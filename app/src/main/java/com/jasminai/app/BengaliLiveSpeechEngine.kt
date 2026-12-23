@@ -48,6 +48,7 @@ class BengaliLiveSpeechEngine(
     private val running = AtomicBoolean(false)
     private val muted = AtomicBoolean(false)
     private val socketReady = CountDownLatch(1)
+    private val providerReady = AtomicBoolean(false)
     private val mainHandler = Handler(Looper.getMainLooper())
     private val httpClient = OkHttpClient.Builder()
         .connectTimeout(12, TimeUnit.SECONDS)
@@ -78,7 +79,7 @@ class BengaliLiveSpeechEngine(
             if (!running.compareAndSet(false, true)) return@withContext
             try {
                 val request = Request.Builder()
-                    .url("${BuildConfig.JASMIN_API_BASE_URL.trimEnd('/')}/api/stt-realtime")
+                    .url(BuildConfig.JASMIN_API_BASE_URL.trimEnd('/').replaceFirst("https://", "wss://").replaceFirst("http://", "ws://") + "/api/stt-realtime")
                     .build()
                 socket = httpClient.newWebSocket(request, object : WebSocketListener() {
                     override fun onOpen(webSocket: WebSocket, response: Response) {
@@ -90,6 +91,7 @@ class BengaliLiveSpeechEngine(
                             val event = JSONObject(text)
                             when (event.optString("event")) {
                                 "proxy.ready" -> {
+                                    providerReady.set(true)
                                     Log.i(TAG, "Sarvam realtime STT session ready")
                                     socketReady.countDown()
                                 }
@@ -135,6 +137,7 @@ class BengaliLiveSpeechEngine(
                 })
 
                 if (!socketReady.await(15, TimeUnit.SECONDS)) error("Realtime STT connection timed out")
+                if (!providerReady.get()) error("Realtime STT provider did not become ready")
                 if (!running.get()) return@withContext
 
                 val minBuffer = AudioRecord.getMinBufferSize(
