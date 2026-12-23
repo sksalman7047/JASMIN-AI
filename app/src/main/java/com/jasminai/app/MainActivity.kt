@@ -1603,7 +1603,7 @@ private fun HomeScreen(
                             .clickable(onClick = onProfile),
                         contentAlignment = Alignment.Center
                     ) {
-                        Text("♙", color = Color(0xFFE8EDF2), fontSize = 22.sp)
+                        RoxPersonGlyph()
                     }
 
                     Box {
@@ -1832,6 +1832,42 @@ private fun RoxSettingToggle(
         Switch(
             checked = checked,
             onCheckedChange = { onCheckedChange() }
+        )
+    }
+}
+
+@Composable
+private fun RoxPersonGlyph() {
+    Canvas(Modifier.size(23.dp)) {
+        val color = Color(0xFFE8EDF2)
+        val stroke = 1.8.dp.toPx()
+        drawCircle(
+            color = color,
+            radius = size.minDimension * 0.13f,
+            center = androidx.compose.ui.geometry.Offset(size.width / 2f, size.height * 0.27f),
+            style = Stroke(width = stroke)
+        )
+        val shoulders = Path().apply {
+            moveTo(size.width * 0.20f, size.height * 0.88f)
+            cubicTo(
+                size.width * 0.20f, size.height * 0.68f,
+                size.width * 0.34f, size.height * 0.58f,
+                size.width * 0.50f, size.height * 0.58f
+            )
+            cubicTo(
+                size.width * 0.66f, size.height * 0.58f,
+                size.width * 0.80f, size.height * 0.68f,
+                size.width * 0.80f, size.height * 0.88f
+            )
+        }
+        drawPath(
+            shoulders,
+            color,
+            style = Stroke(
+                width = stroke,
+                cap = androidx.compose.ui.graphics.StrokeCap.Round,
+                join = androidx.compose.ui.graphics.StrokeJoin.Round
+            )
         )
     }
 }
