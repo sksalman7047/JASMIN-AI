@@ -104,6 +104,7 @@ private suspend fun streamVoiceReply(
     message: String,
     history: List<ChatLine>,
     savedMemory: String,
+    geminiApiKey: String,
     playbackController: JasminPlaybackController,
     onText: (String) -> Unit,
     onAudioStarted: () -> Unit
@@ -217,6 +218,7 @@ private suspend fun streamVoiceReply(
 
     val request = okhttp3.Request.Builder()
         .url(baseUrl + "/api/voice-stream")
+        .header("X-Gemini-API-Key", geminiApiKey)
         .build()
     socket = client.newWebSocket(request, object : okhttp3.WebSocketListener() {
         override fun onOpen(webSocket: okhttp3.WebSocket, response: okhttp3.Response) {
@@ -451,6 +453,7 @@ private fun JasminScreen(
     var voiceError by remember { mutableStateOf("") }
     var selectedTab by remember { mutableStateOf("Home") }
     var savedMemory by remember { mutableStateOf("") }
+    var geminiApiKey by remember { mutableStateOf("") }
     var partialSpeech by remember { mutableStateOf("") }
     var speechRecognizerError by remember { mutableStateOf("") }
     var jasminState by remember { mutableStateOf(JasminState.IDLE) }
@@ -472,6 +475,12 @@ private fun JasminScreen(
         diagnostics.edit().remove("last_stage").apply()
         val signedInUser = FirebaseAuth.getInstance().currentUser
         if (signedInUser != null) {
+            try {
+                geminiApiKey = JasminKeyVault.readFromDevice(context, signedInUser.uid)
+            } catch (e: Exception) {
+                Log.w("JASMIN_API_KEY", "Could not unlock saved Gemini API key", e)
+                geminiApiKey = ""
+            }
             try {
                 val profile = FirebaseFirestore.getInstance()
                     .collection("users")
@@ -500,6 +509,12 @@ private fun JasminScreen(
     }
 
     fun startWakeService() {
+        if (geminiApiKey.isBlank()) {
+            selectedTab = "Profile"
+            speechRecognizerError = "আগে Profile-এর API Key ঘরে Google Gemini API Key বসিয়ে Save করো।"
+            status = "GOOGLE API KEY REQUIRED"
+            return
+        }
         try {
             val serviceIntent = Intent(
                 context,
@@ -582,6 +597,12 @@ private fun JasminScreen(
     }
 
     fun sendMessage(rawMessage: String, fromVoice: Boolean = false) {
+        if (geminiApiKey.isBlank()) {
+            selectedTab = "Profile"
+            speechRecognizerError = "আগে Profile-এর API Key ঘরে Google Gemini API Key বসিয়ে Save করো।"
+            status = "GOOGLE API KEY REQUIRED"
+            return
+        }
         val requestStartedAt = SystemClock.elapsedRealtime()
         Log.i("JASMIN_TIMING", "sendMessage started")
         val message = rawMessage.trim()
@@ -825,7 +846,8 @@ private fun JasminScreen(
                                 Answer the user's question using this screen text. If the text does not contain the answer, say so clearly. Do not invent screen content.
                                 """.trimIndent(),
                                 conversationHistory.dropLast(1),
-                                savedMemory
+                                savedMemory,
+                                geminiApiKey
                             )
                         }
                     }
@@ -846,7 +868,8 @@ private fun JasminScreen(
                             chatRequest(
                                 "The user asked for their recent notifications. Summarize only these captured notification details. Do not invent or expose unrelated data:\\n$snapshot",
                                 conversationHistory.dropLast(1),
-                                savedMemory
+                                savedMemory,
+                                geminiApiKey
                             )
                         }
                     }
@@ -876,6 +899,7 @@ private fun JasminScreen(
                         message,
                         conversationHistory.dropLast(1),
                         savedMemory,
+                        geminiApiKey,
                         playbackController,
                         onText = { partial ->
                             currentAssistantSpeech = partial
@@ -1086,6 +1110,12 @@ private fun JasminScreen(
     }
 
     fun startBengaliLiveListening() {
+        if (geminiApiKey.isBlank()) {
+            selectedTab = "Profile"
+            speechRecognizerError = "Google Gemini API Key প্রয়োজন। Profile-এ গিয়ে Key বসিয়ে Save করো।"
+            status = "GOOGLE API KEY REQUIRED"
+            return
+        }
         if (liveMicActive) return
         voiceOnlyMode = false
         continuousVoiceMode = true
@@ -1369,6 +1399,12 @@ private fun JasminScreen(
     }
 
     fun startListening() {
+        if (geminiApiKey.isBlank()) {
+            selectedTab = "Profile"
+            speechRecognizerError = "Google Gemini API Key প্রয়োজন। Profile-এ গিয়ে Key বসিয়ে Save করো।"
+            status = "GOOGLE API KEY REQUIRED"
+            return
+        }
         if (busy || listening || liveMicActive) return
         // Mic tap starts listening in-place; never navigate to VoiceOnlyScreen.
         voiceOnlyMode = false
@@ -1546,7 +1582,7 @@ private fun JasminScreen(
                             status = "JASMIN IS THINKING"
                             jasminState = JasminState.THINKING
                             scope.launch {
-                                val answer = visionRequest(imageBytes, question)
+                                val answer = visionRequest(imageBytes, question, geminiApiKey)
                                 conversationHistory.add(ChatLine(false, answer))
                                 while (conversationHistory.size > 20) conversationHistory.removeAt(0)
                                 lines.add(ChatLine(false, answer))
@@ -1632,6 +1668,22 @@ private fun JasminScreen(
                         onVoiceToggle = { voiceEnabled = !voiceEnabled },
                         status = status,
                         onMemorySaved = { savedMemory = it },
+                        onApiKeySaved = { key ->
+                            geminiApiKey = key
+                            if (key.isBlank()) {
+                                continuousVoiceMode = false
+                                voiceOnlyMode = false
+                                stopLiveMicService(context)
+                                liveMicActive = false
+                                playbackController.stop()
+                                speaking = false
+                                listening = false
+                                status = "GOOGLE API KEY REMOVED"
+                            } else {
+                                speechRecognizerError = ""
+                                status = "GOOGLE API KEY VERIFIED"
+                            }
+                        },
                         onClose = { selectedTab = "Home" }
                     )
 
@@ -3027,6 +3079,7 @@ private fun ProfileScreen(
     onVoiceToggle: () -> Unit,
     status: String,
     onMemorySaved: (String) -> Unit,
+    onApiKeySaved: (String) -> Unit,
     onClose: () -> Unit
 ) {
     ProfileMemoryScreen(
@@ -3034,6 +3087,7 @@ private fun ProfileScreen(
         onVoiceToggle = onVoiceToggle,
         status = status,
         onMemorySaved = onMemorySaved,
+        onApiKeySaved = onApiKeySaved,
         onClose = onClose
     )
 }
@@ -3177,7 +3231,8 @@ private fun BottomNavigation(
 private suspend fun chatRequest(
     message: String,
     history: List<ChatLine> = emptyList(),
-    savedMemory: String = ""
+    savedMemory: String = "",
+    geminiApiKey: String
 ): String =
     withContext(Dispatchers.IO) {
         var connection: HttpURLConnection? = null
@@ -3198,6 +3253,7 @@ private suspend fun chatRequest(
                 "Content-Type",
                 "application/json"
             )
+            conn.setRequestProperty("X-Gemini-API-Key", geminiApiKey)
 
             val jasminMessage = """
                 তুমি Jasmin। তোমার কথা বলার ধরন হবে স্নেহশীল, মিষ্টি, আন্তরিক এবং স্বাভাবিক—একজন যত্নশীল girlfriend-এর মতো, তবে তুমি AI এবং সেটা নিয়ে মিথ্যা বলবে না।
@@ -3267,7 +3323,7 @@ private suspend fun chatRequest(
 
 
 // Gemini image understanding for a camera or gallery frame.
-private suspend fun visionRequest(imageBytes: ByteArray, question: String): String =
+private suspend fun visionRequest(imageBytes: ByteArray, question: String, geminiApiKey: String): String =
     withContext(Dispatchers.IO) {
         var connection: HttpURLConnection? = null
         try {
@@ -3279,6 +3335,7 @@ private suspend fun visionRequest(imageBytes: ByteArray, question: String): Stri
             conn.readTimeout = 90000
             conn.doOutput = true
             conn.setRequestProperty("Content-Type", "application/json")
+            conn.setRequestProperty("X-Gemini-API-Key", geminiApiKey)
 
             val encodedImage = Base64.encodeToString(imageBytes, Base64.NO_WRAP)
             val payload = org.json.JSONObject()
