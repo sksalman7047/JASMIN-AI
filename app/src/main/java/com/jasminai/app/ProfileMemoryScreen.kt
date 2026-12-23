@@ -52,10 +52,10 @@ private val ProfileCyan = Color(0xFFE2E6EB)
 private val ProfileMuted = Color(0xFFA2A9B1)
 private val ProfilePanel = Color(0xFF24282E)
 @Composable
-private fun RoxProfileGlyph(size: Dp) {
-    Canvas(Modifier.size(size)) {
+private fun RoxProfileGlyph(iconSize: Dp) {
+    Canvas(Modifier.size(iconSize)) {
         val color = Color(0xFFE5E9ED)
-        val stroke = (size.value / 22f * 1.8f).dp.toPx()
+        val stroke = (iconSize.value / 22f * 1.8f).dp.toPx()
         drawCircle(
             color = color,
             radius = size.minDimension * 0.13f,
