@@ -702,8 +702,8 @@ private fun JasminScreen(
         voiceOnlyMode = false
         continuousVoiceMode = true
         selectedTab = "Home"
-        status = "STARTING CONTINUOUS BENGALI MICROPHONE..."
-        jasminState = JasminState.LISTENING
+        status = "CONNECTING..."
+        jasminState = JasminState.THINKING
         speechRecognizerError = ""
         val engine = BengaliLiveSpeechEngine(
             context = context,
@@ -1128,6 +1128,10 @@ private fun JasminScreen(
         voiceOnlyMode = false
         selectedTab = "Home"
         continuousVoiceMode = true
+        listening = false
+        jasminState = JasminState.THINKING
+        status = "CONNECTING..."
+        speechRecognizerError = ""
         val requested = mutableListOf(Manifest.permission.RECORD_AUDIO)
         if (android.os.Build.VERSION.SDK_INT >= 33 &&
             ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
@@ -1711,7 +1715,7 @@ private fun HomeScreen(
                         when (state) {
                             JasminState.LISTENING -> if (microphoneMuted) "Muted" else "Listening..."
                             JasminState.SPEAKING -> "Jasmin is speaking..."
-                            JasminState.THINKING -> "Thinking..."
+                            JasminState.THINKING -> if (status.contains("CONNECT", ignoreCase = true)) "Connecting..." else "Thinking..."
                             else -> status
                         },
                         color = Color(0xFFD9DEE4),
@@ -1923,6 +1927,36 @@ private fun RoxMicGlyph(muted: Boolean) {
 }
 
 @Composable
+private fun RoxCameraGlyph() {
+    Canvas(Modifier.size(28.dp)) {
+        val color = Color(0xFFE1E6EB)
+        val stroke = 2.dp.toPx()
+        val body = androidx.compose.ui.geometry.Rect(
+            size.width * 0.12f,
+            size.height * 0.29f,
+            size.width * 0.88f,
+            size.height * 0.82f
+        )
+        drawRoundRect(
+            color = color,
+            topLeft = androidx.compose.ui.geometry.Offset(body.left, body.top),
+            size = androidx.compose.ui.geometry.Size(body.width, body.height),
+            cornerRadius = androidx.compose.ui.geometry.CornerRadius(4.dp.toPx()),
+            style = Stroke(stroke)
+        )
+        val lensCenter = androidx.compose.ui.geometry.Offset(size.width * 0.5f, size.height * 0.555f)
+        drawCircle(color, size.minDimension * 0.13f, lensCenter, style = Stroke(stroke))
+        val bump = Path().apply {
+            moveTo(size.width * 0.28f, size.height * 0.28f)
+            lineTo(size.width * 0.38f, size.height * 0.12f)
+            lineTo(size.width * 0.63f, size.height * 0.12f)
+            lineTo(size.width * 0.73f, size.height * 0.28f)
+        }
+        drawPath(bump, color, style = Stroke(stroke))
+    }
+}
+
+@Composable
 private fun RoxRoundControl(
     icon: String,
     label: String,
@@ -1943,7 +1977,7 @@ private fun RoxRoundControl(
             if (icon == "mic" || icon == "mic_off") {
                 RoxMicGlyph(muted = icon == "mic_off")
             } else {
-                Text("▣", color = Color(0xFFE1E6EB), fontSize = 24.sp)
+                RoxCameraGlyph()
             }
         }
         if (label.isNotEmpty()) Text(label, color = Color(0xFF9DA6B0), fontSize = 8.sp, letterSpacing = 1.sp)
@@ -1955,25 +1989,71 @@ private fun RoxActiveVoiceButton(
     muted: Boolean,
     onClick: () -> Unit
 ) {
+    val transition = rememberInfiniteTransition(label = "rox_active_voice_button")
+    val outerScale by transition.animateFloat(
+        initialValue = 0.96f,
+        targetValue = 1.04f,
+        animationSpec = infiniteRepeatable(
+            tween(1250, easing = FastOutSlowInEasing),
+            RepeatMode.Reverse
+        ),
+        label = "active_button_breath"
+    )
+    val innerGlow by transition.animateFloat(
+        initialValue = 0.28f,
+        targetValue = 0.62f,
+        animationSpec = infiniteRepeatable(
+            tween(900, easing = FastOutSlowInEasing),
+            RepeatMode.Reverse
+        ),
+        label = "active_button_glow"
+    )
+
     Box(
-        Modifier.size(208.dp).clip(CircleShape)
-            .background(Color(0x3A8E969F))
+        Modifier.size(208.dp)
+            .graphicsLayer {
+                scaleX = outerScale
+                scaleY = outerScale
+            }
+            .clip(CircleShape)
+            .background(Color(0x3AABB4BE))
             .clickable(onClick = onClick),
         contentAlignment = Alignment.Center
     ) {
         Box(
-            Modifier.fillMaxSize(0.76f).clip(CircleShape)
-                .background(Brush.radialGradient(listOf(Color(0xFFAEB6C0).copy(alpha = 0.55f), Color(0xFF4C545D).copy(alpha = 0.45f), Color.Transparent)))
-                .border(1.dp, Color(0xFF8F99A4).copy(alpha = 0.55f), CircleShape),
+            Modifier.fillMaxSize(0.77f).clip(CircleShape)
+                .background(
+                    Brush.radialGradient(
+                        listOf(
+                            Color(0xFFDDE4EC).copy(alpha = innerGlow),
+                            Color(0xFF8E98A3).copy(alpha = 0.42f),
+                            Color(0xFF4C545D).copy(alpha = 0.30f),
+                            Color.Transparent
+                        )
+                    )
+                )
+                .border(1.dp, Color(0xFFB9C3CE).copy(alpha = 0.66f), CircleShape),
             contentAlignment = Alignment.Center
         ) {
             Box(
                 Modifier.size(78.dp).clip(CircleShape)
-                    .background(Brush.radialGradient(listOf(Color(0xFF8E98A3), Color(0xFF343C45))))
-                    .border(2.dp, Color(0xFFBFC7D0).copy(alpha = 0.65f), CircleShape),
+                    .background(
+                        Brush.radialGradient(
+                            listOf(
+                                Color(0xFFF0F3F7).copy(alpha = 0.82f),
+                                Color(0xFF9DA7B2).copy(alpha = 0.85f),
+                                Color(0xFF424B55)
+                            )
+                        )
+                    )
+                    .border(2.dp, Color(0xFFD9E0E8).copy(alpha = 0.72f), CircleShape),
                 contentAlignment = Alignment.Center
             ) {
-                Text(if (muted) "♩̸" else "⌁", color = Color(0xFFE7EDF3), fontSize = 38.sp)
+                Text(
+                    if (muted) "⌁̸" else "⌁",
+                    color = Color(0xFFF0F4F8),
+                    fontSize = 38.sp
+                )
             }
         }
     }
@@ -2001,22 +2081,62 @@ private fun RoxSoundTrace(active: Boolean) {
     val phase by transition.animateFloat(
         initialValue = 0f,
         targetValue = (Math.PI * 2).toFloat(),
-        animationSpec = infiniteRepeatable(tween(1300, easing = LinearEasing), RepeatMode.Restart),
+        animationSpec = infiniteRepeatable(
+            tween(1450, easing = LinearEasing),
+            RepeatMode.Restart
+        ),
         label = "trace_phase"
     )
-    Canvas(Modifier.fillMaxWidth().height(34.dp)) {
+    Canvas(Modifier.fillMaxWidth().height(48.dp)) {
         val mid = size.height / 2f
-        val path = Path()
-        val steps = 90
-        for (i in 0..steps) {
-            val x = size.width * i / steps
-            val envelope = kotlin.math.sin(Math.PI * i / steps).toFloat()
-            val wave = if (active) kotlin.math.sin(i * 0.25f + phase) * 11f * envelope else kotlin.math.sin(i * 0.25f) * 2f
-            val y = mid + wave
-            if (i == 0) path.moveTo(x, y) else path.lineTo(x, y)
+        val steps = 120
+        val centerGapStart = 0.38f
+        val centerGapEnd = 0.62f
+        val lineColors = listOf(
+            Color(0xFFDDE4EC).copy(alpha = if (active) 0.70f else 0.26f),
+            Color(0xFFAEB8C3).copy(alpha = if (active) 0.48f else 0.16f),
+            Color(0xFF7F8994).copy(alpha = if (active) 0.32f else 0.10f)
+        )
+        val amplitudes = listOf(12f, 8f, 5f)
+        val phaseOffsets = listOf(0f, 1.05f, 2.1f)
+
+        for (layer in 0..2) {
+            val path = Path()
+            for (i in 0..steps) {
+                val t = i.toFloat() / steps
+                val x = size.width * t
+                val sideEnvelope = when {
+                    t < centerGapStart -> kotlin.math.sin((t / centerGapStart) * Math.PI).toFloat()
+                    t > centerGapEnd -> kotlin.math.sin(((1f - t) / (1f - centerGapEnd)) * Math.PI).toFloat()
+                    else -> 0.025f
+                }
+                val carrier = kotlin.math.sin((t * 8.5f * Math.PI).toFloat() + phase + phaseOffsets[layer])
+                val secondary = kotlin.math.sin((t * 13.0f * Math.PI).toFloat() - phase * 0.72f + phaseOffsets[layer])
+                val motion = if (active) {
+                    (carrier * 0.72f + secondary * 0.28f) * amplitudes[layer] * sideEnvelope
+                } else {
+                    carrier * 1.2f * sideEnvelope
+                }
+                val y = mid + motion
+                if (i == 0) path.moveTo(x, y) else path.lineTo(x, y)
+            }
+            drawPath(
+                path,
+                lineColors[layer],
+                style = Stroke(
+                    width = if (layer == 0) 1.55.dp.toPx() else 1.dp.toPx(),
+                    cap = androidx.compose.ui.graphics.StrokeCap.Round
+                )
+            )
         }
-        drawPath(path, Color(0xFFB6C0CA).copy(alpha = if (active) 0.72f else 0.42f), style = Stroke(width = 1.5.dp.toPx()))
-        drawLine(Color(0xFF929CA7).copy(alpha = 0.22f), androidx.compose.ui.geometry.Offset(0f, mid), androidx.compose.ui.geometry.Offset(size.width, mid), 1.dp.toPx())
+        if (!active) {
+            drawLine(
+                Color(0xFF929CA7).copy(alpha = 0.28f),
+                androidx.compose.ui.geometry.Offset(0f, mid),
+                androidx.compose.ui.geometry.Offset(size.width, mid),
+                1.dp.toPx()
+            )
+        }
     }
 }
 
@@ -2103,14 +2223,25 @@ private fun AiCore(state: JasminState, coreSize: Dp) {
         ),
         label = "sphere_breath"
     )
+    val voiceActive = state == JasminState.LISTENING ||
+        state == JasminState.THINKING || state == JasminState.SPEAKING
     val ringPulse by transition.animateFloat(
-        initialValue = 0.12f,
-        targetValue = if (state == JasminState.IDLE) 0.30f else 0.60f,
+        initialValue = if (voiceActive) 0.36f else 0.10f,
+        targetValue = if (voiceActive) 0.88f else 0.22f,
         animationSpec = infiniteRepeatable(
-            tween(2100, easing = FastOutSlowInEasing),
+            tween(if (state == JasminState.SPEAKING) 820 else 1450, easing = FastOutSlowInEasing),
             RepeatMode.Reverse
         ),
         label = "outer_ring_breath"
+    )
+    val ringExpansion by transition.animateFloat(
+        initialValue = 0f,
+        targetValue = if (voiceActive) 0.022f else 0.006f,
+        animationSpec = infiniteRepeatable(
+            tween(1750, easing = FastOutSlowInEasing),
+            RepeatMode.Reverse
+        ),
+        label = "ring_expansion"
     )
 
     Box(Modifier.size(coreSize), contentAlignment = Alignment.Center) {
@@ -2119,26 +2250,31 @@ private fun AiCore(state: JasminState, coreSize: Dp) {
             val outer = size.minDimension * 0.485f
             val ringColor = if (state == JasminState.ERROR) Color(0xFFB66C75) else Color(0xFFB7C1CC)
 
-            drawCircle(
-                color = ringColor.copy(alpha = ringPulse * 0.12f),
-                radius = outer * 0.985f,
-                style = Stroke(width = 5.dp.toPx())
-            )
-            drawCircle(
-                color = ringColor.copy(alpha = ringPulse * 0.72f),
-                radius = outer * 0.91f,
-                style = Stroke(width = 1.1.dp.toPx())
-            )
-            drawCircle(
-                color = Color(0xFF9DA8B4).copy(alpha = ringPulse * 0.62f),
-                radius = outer * 0.855f,
-                style = Stroke(width = 1.dp.toPx())
-            )
-            drawCircle(
-                color = Color.White.copy(alpha = ringPulse * 0.14f),
-                radius = outer * 0.80f,
-                style = Stroke(width = 1.dp.toPx())
-            )
+            if (voiceActive) {
+                // Rox's active state: three visible silver rings that breathe around the orb.
+                drawCircle(
+                    color = ringColor.copy(alpha = ringPulse * 0.20f),
+                    radius = outer * (0.985f + ringExpansion),
+                    style = Stroke(width = 1.0.dp.toPx())
+                )
+                drawCircle(
+                    color = ringColor.copy(alpha = ringPulse * 0.62f),
+                    radius = outer * (0.925f + ringExpansion * 0.55f),
+                    style = Stroke(width = 1.05.dp.toPx())
+                )
+                drawCircle(
+                    color = Color(0xFFDDE4EC).copy(alpha = ringPulse * 0.52f),
+                    radius = outer * (0.865f + ringExpansion * 0.22f),
+                    style = Stroke(width = 1.dp.toPx())
+                )
+            } else {
+                // Idle state keeps only the faint, quiet outer halo.
+                drawCircle(
+                    color = ringColor.copy(alpha = ringPulse * 0.46f),
+                    radius = outer * 0.93f,
+                    style = Stroke(width = 1.dp.toPx())
+                )
+            }
         }
 
         Canvas(
