@@ -19,7 +19,8 @@ class JasminNotificationListenerService : NotificationListenerService() {
             private set
 
         private val recentNotifications = ArrayDeque<String>()
-        @Volatile private var activeInstance: JasminNotificationListenerService? = null
+        @Volatile var activeInstance: JasminNotificationListenerService? = null
+            private set
 
         @Synchronized
         fun snapshot(): String = recentNotifications.toList().joinToString("\n")
