@@ -358,13 +358,13 @@ private fun JasminScreen(
         }
     }
 
-    fun sendMessage(rawMessage: String) {
+    fun sendMessage(rawMessage: String, fromVoice: Boolean = false) {
         val requestStartedAt = SystemClock.elapsedRealtime()
         Log.i("JASMIN_TIMING", "sendMessage started")
         val message = rawMessage.trim()
         if (message.isEmpty() || (busy && !bargeInDetected)) return
 
-        if (!voiceOnlyMode) lines.add(ChatLine(true, message))
+        if (!fromVoice && !voiceOnlyMode) lines.add(ChatLine(true, message))
         conversationHistory.add(ChatLine(true, message))
         while (conversationHistory.size > 20) conversationHistory.removeAt(0)
         input = ""
@@ -375,7 +375,7 @@ private fun JasminScreen(
         voiceError = ""
         speechRecognizerError = ""
         // Voice conversations must stay on the Rox-style Home screen while Jasmin answers.
-        if (!voiceOnlyMode && !continuousVoiceMode) selectedTab = "Chat"
+        if (!fromVoice && !voiceOnlyMode && !continuousVoiceMode) selectedTab = "Chat"
 
         scope.launch {
             val lower = message.lowercase(Locale.ROOT)
@@ -613,7 +613,7 @@ private fun JasminScreen(
             while (conversationHistory.size > 20) conversationHistory.removeAt(0)
 
             Log.i("JASMIN_TIMING", "answer ready after ${SystemClock.elapsedRealtime() - requestStartedAt}ms")
-            if (!voiceOnlyMode) lines.add(ChatLine(false, answer))
+            if (!fromVoice && !voiceOnlyMode) lines.add(ChatLine(false, answer))
 
             if (answer.startsWith("Connection error")) {
                 status = "BACKEND CONNECTION ERROR"
@@ -656,7 +656,7 @@ private fun JasminScreen(
                 bargeInDetected = false
                 scope.launch {
                     // The user already spoke; send the captured utterance directly.
-                    sendMessage(interruptedText)
+                    sendMessage(interruptedText, fromVoice = true)
                 }
             }
 
@@ -758,7 +758,7 @@ private fun JasminScreen(
                         }
                         !busy -> {
                             bargeInDetected = false
-                            sendMessage(spoken)
+                            sendMessage(spoken, fromVoice = true)
                         }
                     }
                 }
@@ -1703,12 +1703,12 @@ private fun HomeScreen(
                 Modifier.weight(1f).fillMaxWidth(),
                 contentAlignment = Alignment.Center
             ) {
-                AiCore(state = state, coreSize = 310.dp)
+                AiCore(state = state, coreSize = if (active) 220.dp else 260.dp)
             }
 
             if (active) {
                 Box(
-                    Modifier.fillMaxWidth().height(222.dp),
+                    Modifier.fillMaxWidth().height(122.dp),
                     contentAlignment = Alignment.Center
                 ) {
                     RoxSoundTrace(active = true)
@@ -1721,7 +1721,7 @@ private fun HomeScreen(
                         },
                         color = Color(0xFFD9DEE4),
                         fontSize = 14.sp,
-                        modifier = Modifier.align(Alignment.Center).background(Color(0xCC20252B), RoundedCornerShape(16.dp))
+                        modifier = Modifier.align(Alignment.Center).background(Color(0xE620252B), RoundedCornerShape(16.dp)).zIndex(1f)
                             .padding(horizontal = 10.dp, vertical = 4.dp)
                     )
 
