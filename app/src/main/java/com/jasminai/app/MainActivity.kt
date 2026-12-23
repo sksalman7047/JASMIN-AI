@@ -606,7 +606,7 @@ private fun JasminScreen(
             return
         }
         val requestStartedAt = SystemClock.elapsedRealtime()
-        Log.i("JASMIN_TIMING", "sendMessage started")
+        Log.i("JASMIN_TIMING", "sendMessage started: fromVoice=" + fromVoice + ", chars=" + message.length)
 
         if (!fromVoice && !voiceOnlyMode) lines.add(ChatLine(true, message))
         conversationHistory.add(ChatLine(true, message))
@@ -1052,6 +1052,7 @@ private fun JasminScreen(
                     JasminLiveMicService.EVENT_FINAL -> {
                         val spoken = intent.getStringExtra(JasminLiveMicService.EXTRA_TEXT).orEmpty().trim()
                         if (spoken.isBlank()) return
+                        Log.i("JASMIN_TIMING", "final transcript reached MainActivity: chars=" + spoken.length)
                         val normalized = spoken.lowercase(Locale.ROOT).filter { it.isLetterOrDigit() || it.isWhitespace() }.replace(Regex("\\s+"), " ").trim()
                         val recentAssistantText = currentAssistantSpeech.ifBlank {
                             if (SystemClock.elapsedRealtime() - assistantSpeechFinishedAt <= 4500L) lastAssistantSpeech else ""
