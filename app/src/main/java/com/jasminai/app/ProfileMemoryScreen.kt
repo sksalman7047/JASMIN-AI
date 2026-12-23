@@ -47,6 +47,11 @@ import javax.crypto.spec.GCMParameterSpec
 import javax.crypto.spec.PBEKeySpec
 import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import java.net.HttpURLConnection
+import java.net.URL
 
 private suspend fun validateGeminiApiKey(apiKey: String): String? = withContext(Dispatchers.IO) {
     var connection: HttpURLConnection? = null
@@ -100,7 +105,7 @@ private fun RoxProfileGlyph(iconSize: Dp) {
 }
 
 
-private object JasminKeyVault {
+internal object JasminKeyVault {
     private const val PREFS = "jasmin_secure_vault"
     private const val ITERATIONS = 310000
 
@@ -134,6 +139,11 @@ private object JasminKeyVault {
             Base64.encodeToString(encrypted, Base64.NO_WRAP)
         context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
             .edit().putString("api_key_$uid", packed).apply()
+    }
+
+    fun deleteOnDevice(context: Context, uid: String) {
+        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().remove("api_key_$uid").apply()
+        try { KeyStore.getInstance("AndroidKeyStore").apply { load(null) }.deleteEntry("jasmin_api_key_$uid") } catch (_: Exception) { }
     }
 
     fun readFromDevice(context: Context, uid: String): String {
@@ -201,12 +211,14 @@ internal fun ProfileMemoryScreen(
     onVoiceToggle: () -> Unit,
     status: String,
     onMemorySaved: (String) -> Unit,
+    onApiKeySaved: (String) -> Unit,
     onClose: () -> Unit
 ) {
     val context = LocalContext.current
     val user = FirebaseAuth.getInstance().currentUser
     val uid = user?.uid.orEmpty()
     val db = remember { FirebaseFirestore.getInstance() }
+    val scope = rememberCoroutineScope()
     val userDoc = remember(uid) { if (uid.isNotBlank()) db.collection("users").document(uid) else null }
 
     var firstName by remember { mutableStateOf(user?.displayName?.substringBefore(" ") ?: "Salman") }
@@ -224,6 +236,7 @@ internal fun ProfileMemoryScreen(
     var memoryMessage by remember { mutableStateOf("") }
     var profilePhoto by remember { mutableStateOf(user?.photoUrl?.toString().orEmpty()) }
     var busy by remember { mutableStateOf(false) }
+    var validatingKey by remember { mutableStateOf(false) }
     var message by remember { mutableStateOf("Saved to your account") }
     var hasCloudBackup by remember { mutableStateOf(false) }
     var backupEnabled by remember { mutableStateOf(false) }
@@ -256,24 +269,6 @@ internal fun ProfileMemoryScreen(
                 }
             userDoc?.collection("secure")?.document("apiKeyBackup")?.get()
                 ?.addOnSuccessListener { snapshot -> hasCloudBackup = snapshot.exists() }
-        }
-    }
-
-    fun saveAll() {
-        if (uid.isBlank() || busy || validatingKey) {
-            message = "Sign in with Google before saving."
-            return
-        }
-        if (apiKey.isBlank()) { saveAllValidated(); return }
-        if (backupEnabled && backupPassword.length < 8) { message = "Backup Password must be at least 8 characters."; return }
-        if (backupEnabled && backupPassword != confirmBackupPassword) { message = "Backup Passwords do not match."; return }
-        validatingKey = true
-        message = "Checking Google API Key..."
-        scope.launch {
-            val validationError = validateGeminiApiKey(apiKey.trim())
-            validatingKey = false
-            if (validationError != null) message = validationError
-            else { message = "Google API Key verified."; saveAllValidated() }
         }
     }
 
@@ -349,6 +344,24 @@ internal fun ProfileMemoryScreen(
                 busy = false
                 message = "Account save failed: ${error.message}"
             }
+    }
+
+    fun saveAll() {
+        if (uid.isBlank() || busy || validatingKey) {
+            message = "Sign in with Google before saving."
+            return
+        }
+        if (apiKey.isBlank()) { saveAllValidated(); return }
+        if (backupEnabled && backupPassword.length < 8) { message = "Backup Password must be at least 8 characters."; return }
+        if (backupEnabled && backupPassword != confirmBackupPassword) { message = "Backup Passwords do not match."; return }
+        validatingKey = true
+        message = "Checking Google API Key..."
+        scope.launch {
+            val validationError = validateGeminiApiKey(apiKey.trim())
+            validatingKey = false
+            if (validationError != null) message = validationError
+            else { message = "Google API Key verified."; saveAllValidated() }
+        }
     }
 
     fun saveMemoryOnly() {
