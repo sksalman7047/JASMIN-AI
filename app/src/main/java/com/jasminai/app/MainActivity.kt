@@ -1346,7 +1346,7 @@ private fun JasminScreen(
             }
 
 
-            if (!voiceOnlyMode && selectedTab != "Home") {
+            if (!voiceOnlyMode && selectedTab != "Home" && selectedTab != "Profile") {
                 BottomNavigation(
                     selected = selectedTab,
                     onSelect = { selectedTab = it }
