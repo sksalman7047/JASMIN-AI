@@ -9,22 +9,25 @@ import android.media.audiofx.AutomaticGainControl
 import android.media.audiofx.NoiseSuppressor
 import android.os.Handler
 import android.os.Looper
+import android.util.Base64
 import android.util.Log
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import okhttp3.Response
+import okhttp3.WebSocket
+import okhttp3.WebSocketListener
 import org.json.JSONObject
 import java.io.ByteArrayOutputStream
-import java.io.DataOutputStream
-import java.net.HttpURLConnection
-import java.net.URL
-import java.util.concurrent.Executors
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
-import kotlin.math.sqrt
 
 /**
- * App-owned microphone capture with hardware AEC/NS and Sarvam Saaras v4 STT.
- * Unlike Android SpeechRecognizer, AudioRecord gives this app an audio session
- * to which AcousticEchoCanceler can be attached.
+ * Continuous 16 kHz PCM capture streamed to Sarvam Saaras v4 Realtime through
+ * the Jasmin backend. Partial transcripts enable early barge-in. The Sarvam
+ * API key remains on the backend and is never shipped in the Android app.
  */
 class BengaliLiveSpeechEngine(
     context: Context,
@@ -37,24 +40,23 @@ class BengaliLiveSpeechEngine(
     companion object {
         private const val TAG = "JASMIN_LIVE_ASR"
         private const val SAMPLE_RATE = 16000
-        private const val FRAME_SAMPLES = 320 // 20 ms
-        private const val SILENCE_END_FRAMES = 25 // 500 ms; preserve quiet word endings
-        private const val MIN_SPEECH_FRAMES = 18
-        private const val VOICE_START_FRAMES = 3
-        private const val MIN_VOICED_FRAMES = 6
-        private const val MAX_SEGMENT_FRAMES = 1000 // 20 seconds
-        private const val PRE_ROLL_FRAMES = 15 // 300 ms
+        private const val FRAME_SAMPLES = 320
+        private const val FRAMES_PER_PACKET = 5
     }
 
     private val appContext = context.applicationContext
     private val running = AtomicBoolean(false)
     private val muted = AtomicBoolean(false)
-    private val sttInFlight = AtomicBoolean(false)
-    // Network STT runs away from the capture thread so AudioRecord never stops reading.
-    private val sttExecutor = Executors.newSingleThreadExecutor { runnable ->
-        Thread(runnable, "JasminSpeechRecognition").apply { isDaemon = true }
-    }
+    private val socketReady = CountDownLatch(1)
     private val mainHandler = Handler(Looper.getMainLooper())
+    private val httpClient = OkHttpClient.Builder()
+        .connectTimeout(12, TimeUnit.SECONDS)
+        .readTimeout(0, TimeUnit.MILLISECONDS)
+        .writeTimeout(12, TimeUnit.SECONDS)
+        .pingInterval(20, TimeUnit.SECONDS)
+        .build()
+
+    @Volatile private var socket: WebSocket? = null
     @Volatile private var recorder: AudioRecord? = null
     @Volatile private var captureThread: Thread? = null
     @Volatile private var echoCanceler: AcousticEchoCanceler? = null
@@ -75,10 +77,68 @@ class BengaliLiveSpeechEngine(
         withContext(Dispatchers.IO) {
             if (!running.compareAndSet(false, true)) return@withContext
             try {
+                val request = Request.Builder()
+                    .url("${BuildConfig.JASMIN_API_BASE_URL.trimEnd('/')}/api/stt-realtime")
+                    .build()
+                socket = httpClient.newWebSocket(request, object : WebSocketListener() {
+                    override fun onOpen(webSocket: WebSocket, response: Response) {
+                        Log.i(TAG, "Jasmin realtime STT proxy connected; waiting for provider session")
+                    }
+
+                    override fun onMessage(webSocket: WebSocket, text: String) {
+                        try {
+                            val event = JSONObject(text)
+                            when (event.optString("event")) {
+                                "proxy.ready" -> {
+                                    Log.i(TAG, "Sarvam realtime STT session ready")
+                                    socketReady.countDown()
+                                }
+                                "vad.speech_start" -> mainHandler.post { if (running.get()) onSpeechStarted() }
+                                "transcript.partial" -> {
+                                    val transcript = event.optString("text").trim()
+                                    if (transcript.isNotBlank()) mainHandler.post {
+                                        if (running.get()) onPartial(transcript)
+                                    }
+                                }
+                                "transcript.final" -> {
+                                    val transcript = event.optString("text").trim()
+                                    if (transcript.isNotBlank()) mainHandler.post {
+                                        if (running.get()) onFinal(transcript)
+                                    }
+                                }
+                                "error" -> {
+                                    val message = event.optString("message", "Realtime speech recognition error")
+                                    Log.e(TAG, "Realtime STT error: $message")
+                                    if (event.optBoolean("is_fatal", false)) {
+                                        socketReady.countDown()
+                                        fail("VOICE ERROR: $message")
+                                    }
+                                }
+                                "session.begin" -> Log.i(TAG, "Sarvam realtime session began")
+                                "session.end" -> Log.i(TAG, "Sarvam realtime session ended")
+                            }
+                        } catch (e: Exception) {
+                            Log.w(TAG, "Invalid realtime STT event", e)
+                        }
+                    }
+
+                    override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
+                        socketReady.countDown()
+                        Log.e(TAG, "Realtime STT socket failed: ${t.message}", t)
+                        fail("VOICE NETWORK ERROR: ${t.message ?: "Realtime STT disconnected"}")
+                    }
+
+                    override fun onClosed(webSocket: WebSocket, code: Int, reason: String) {
+                        Log.w(TAG, "Realtime STT socket closed: $code $reason")
+                        if (running.get()) fail("VOICE ERROR: Realtime STT connection closed ($code)")
+                    }
+                })
+
+                if (!socketReady.await(15, TimeUnit.SECONDS)) error("Realtime STT connection timed out")
+                if (!running.get()) return@withContext
+
                 val minBuffer = AudioRecord.getMinBufferSize(
-                    SAMPLE_RATE,
-                    AudioFormat.CHANNEL_IN_MONO,
-                    AudioFormat.ENCODING_PCM_16BIT
+                    SAMPLE_RATE, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT
                 )
                 if (minBuffer <= 0) error("AudioRecord buffer unavailable: $minBuffer")
 
@@ -90,13 +150,12 @@ class BengaliLiveSpeechEngine(
                 @Suppress("DEPRECATION")
                 run { audioManager.isSpeakerphoneOn = true }
 
-                val bufferBytes = maxOf(minBuffer, FRAME_SAMPLES * 2 * 4)
                 val input = AudioRecord(
                     MediaRecorder.AudioSource.VOICE_RECOGNITION,
                     SAMPLE_RATE,
                     AudioFormat.CHANNEL_IN_MONO,
                     AudioFormat.ENCODING_PCM_16BIT,
-                    bufferBytes
+                    maxOf(minBuffer, FRAME_SAMPLES * 2 * 8)
                 )
                 if (input.state != AudioRecord.STATE_INITIALIZED) {
                     input.release()
@@ -105,40 +164,30 @@ class BengaliLiveSpeechEngine(
                 recorder = input
 
                 if (AcousticEchoCanceler.isAvailable()) {
-                    try {
-                        echoCanceler = AcousticEchoCanceler.create(input.audioSessionId)?.apply { enabled = true }
-                    } catch (effectError: Exception) {
-                        Log.w(TAG, "AEC could not attach to capture session", effectError)
-                    }
+                    try { echoCanceler = AcousticEchoCanceler.create(input.audioSessionId)?.apply { enabled = true } }
+                    catch (e: Exception) { Log.w(TAG, "AEC unavailable", e) }
                 }
                 if (NoiseSuppressor.isAvailable()) {
-                    try {
-                        noiseSuppressor = NoiseSuppressor.create(input.audioSessionId)?.apply { enabled = true }
-                    } catch (effectError: Exception) {
-                        Log.w(TAG, "Noise suppressor unavailable for this session", effectError)
-                    }
+                    try { noiseSuppressor = NoiseSuppressor.create(input.audioSessionId)?.apply { enabled = true } }
+                    catch (e: Exception) { Log.w(TAG, "Noise suppressor unavailable", e) }
                 }
-                // AGC can recover quieter speech at a distance. It is enabled only when
-                // the device exposes the hardware effect; validate in real rooms because
-                // some devices may also raise ambient noise.
                 if (AutomaticGainControl.isAvailable()) {
-                    try {
-                        gainControl = AutomaticGainControl.create(input.audioSessionId)?.apply { enabled = true }
-                    } catch (effectError: Exception) {
-                        Log.w(TAG, "Automatic gain control unavailable for this session", effectError)
-                    }
+                    try { gainControl = AutomaticGainControl.create(input.audioSessionId)?.apply { enabled = true } }
+                    catch (e: Exception) { Log.w(TAG, "AGC unavailable", e) }
                 }
 
                 input.startRecording()
-                Log.i(TAG, "AudioRecord started; AEC=${echoCanceler?.enabled}, NS=${noiseSuppressor?.enabled}, AGC=${gainControl?.enabled}")
+                Log.i(TAG, "Realtime AudioRecord started; AEC=${echoCanceler?.enabled}, NS=${noiseSuppressor?.enabled}, AGC=${gainControl?.enabled}")
                 status("LISTENING...")
-                captureThread = Thread({ captureLoop(input) }, "JasminAudioCapture").apply {
+                captureThread = Thread({ captureLoop(input) }, "JasminRealtimeAudio").apply {
                     isDaemon = true
                     start()
                 }
             } catch (e: Exception) {
                 running.set(false)
                 releaseAudio()
+                try { socket?.close(1011, "startup failed") } catch (_: Exception) {}
+                socket = null
                 throw e
             }
         }
@@ -146,207 +195,42 @@ class BengaliLiveSpeechEngine(
 
     private fun captureLoop(input: AudioRecord) {
         val frame = ShortArray(FRAME_SAMPLES)
-        val preRoll = ArrayDeque<ShortArray>()
-        var speechFrames = ArrayList<ShortArray>()
-        var inSpeech = false
-        var silenceFrames = 0
-        var voiceStartFrames = 0
-        var voicedFrames = 0
-        var noiseFloor = 180.0
+        val packet = ByteArrayOutputStream(FRAMES_PER_PACKET * FRAME_SAMPLES * 2)
+        val littleEndian = ByteArray(FRAME_SAMPLES * 2)
+        var frames = 0
 
         while (running.get()) {
             if (muted.get()) {
                 try { Thread.sleep(40) } catch (_: InterruptedException) {}
                 continue
             }
-
             val count = try {
                 input.read(frame, 0, frame.size, AudioRecord.READ_BLOCKING)
             } catch (e: Exception) {
                 Log.e(TAG, "AudioRecord read failed", e)
-                val detail = e.message?.takeIf { it.isNotBlank() } ?: e.javaClass.simpleName
-                fail("MIC ERROR: AUDIO_CAPTURE ($detail)")
+                fail("MIC ERROR: AUDIO_CAPTURE (${e.message ?: e.javaClass.simpleName})")
                 break
             }
             if (count <= 0) {
-                if (count < 0) {
-                    Log.e(TAG, "AudioRecord returned read error: $count")
-                    fail("MIC ERROR: AUDIO_READ_$count")
-                    break
-                }
+                if (count < 0) fail("MIC ERROR: AUDIO_READ_$count")
                 continue
             }
-
-            val copy = frame.copyOf(count)
-            var sum = 0.0
             for (i in 0 until count) {
-                val sample = frame[i].toDouble()
-                sum += sample * sample
+                val sample = frame[i].toInt()
+                littleEndian[i * 2] = (sample and 0xff).toByte()
+                littleEndian[i * 2 + 1] = ((sample shr 8) and 0xff).toByte()
             }
-            val rms = sqrt(sum / count)
-            // RMS alone mistakes fans, traffic and handling noise for speech.
-            // Add a zero-crossing gate: speech normally has a bounded crossing rate,
-            // while low-frequency rumble and broadband hiss tend to fall outside it.
-            var crossings = 0
-            for (i in 1 until count) {
-                if ((frame[i - 1] < 0 && frame[i] >= 0) ||
-                    (frame[i - 1] >= 0 && frame[i] < 0)) crossings++
+            packet.write(littleEndian, 0, count * 2)
+            frames++
+            if (frames >= FRAMES_PER_PACKET) {
+                val encoded = Base64.encodeToString(packet.toByteArray(), Base64.NO_WRAP)
+                packet.reset()
+                frames = 0
+                val sent = socket?.send(
+                    JSONObject().put("event", "audio_input").put("audio", encoded).toString()
+                ) ?: false
+                if (!sent) Log.w(TAG, "Realtime STT audio packet was not queued")
             }
-            val zeroCrossingRate = crossings.toDouble() / (count - 1).coerceAtLeast(1)
-            // Be less aggressive: VOICE_COMMUNICATION + device noise suppression can
-            // reduce speech RMS substantially on some phones. Keep the adaptive floor
-            // bounded so ambient noise cannot permanently raise the speech threshold.
-            val threshold = maxOf(150.0, minOf(420.0, noiseFloor * 1.35))
-            val speechLike = zeroCrossingRate in 0.004..0.48
-            val voice = rms > threshold && speechLike
-
-            if (!inSpeech) {
-                if (!voice) {
-                    noiseFloor = (noiseFloor * 0.99) + (minOf(rms, 240.0) * 0.01)
-                    voiceStartFrames = 0
-                } else {
-                    voiceStartFrames++
-                }
-                preRoll.addLast(copy)
-                while (preRoll.size > PRE_ROLL_FRAMES) preRoll.removeFirst()
-                if (voiceStartFrames >= VOICE_START_FRAMES) {
-                    inSpeech = true
-                    voicedFrames = voiceStartFrames
-                    mainHandler.post {
-                        if (running.get()) onSpeechStarted()
-                    }
-                    silenceFrames = 0
-                    speechFrames = ArrayList()
-                    preRoll.forEach { speechFrames.add(it) }
-                    preRoll.clear()
-                    status("HEARING YOUR VOICE...")
-                }
-            } else {
-                speechFrames.add(copy)
-                if (voice) {
-                    silenceFrames = 0
-                    voicedFrames++
-                } else {
-                    silenceFrames++
-                }
-
-                val segmentLimit = speechFrames.size >= MAX_SEGMENT_FRAMES
-                if (silenceFrames >= SILENCE_END_FRAMES || segmentLimit) {
-                    val accepted = speechFrames.size >= MIN_SPEECH_FRAMES &&
-                        voicedFrames >= MIN_VOICED_FRAMES
-                    val audio = if (accepted) makeWav(speechFrames) else null
-                    inSpeech = false
-                    silenceFrames = 0
-                    voiceStartFrames = 0
-                    voicedFrames = 0
-                    speechFrames = ArrayList()
-                    preRoll.clear()
-
-                    if (audio != null && running.get()) {
-                        status("LISTENING...")
-                        // Never let noisy segments build an STT backlog. One request at a
-                        // time keeps a stale transcript from being delivered seconds later.
-                        if (sttInFlight.compareAndSet(false, true)) {
-                            try {
-                                sttExecutor.execute {
-                                    try {
-                                        val transcript = transcribe(audio)
-                                        if (running.get() && !muted.get() && transcript.isNotBlank()) {
-                                            mainHandler.post { if (running.get()) onFinal(transcript) }
-                                        }
-                                    } finally {
-                                        sttInFlight.set(false)
-                                    }
-                                }
-                            } catch (e: java.util.concurrent.RejectedExecutionException) {
-                                sttInFlight.set(false)
-                                Log.w(TAG, "STT queue rejected a speech segment", e)
-                            }
-                        } else {
-                            Log.i(TAG, "Skipped speech segment while STT request is still running")
-                        }
-                    } else if (running.get()) {
-                        status("LISTENING...")
-                    }
-                }
-            }
-        }
-    }
-
-    private fun makeWav(frames: List<ShortArray>): ByteArray {
-        val pcmSize = frames.sumOf { it.size } * 2
-        val output = ByteArrayOutputStream(pcmSize + 44)
-        val header = DataOutputStream(output)
-        header.writeBytes("RIFF")
-        writeLeInt(header, 36 + pcmSize)
-        header.writeBytes("WAVE")
-        header.writeBytes("fmt ")
-        writeLeInt(header, 16)
-        writeLeShort(header, 1)
-        writeLeShort(header, 1)
-        writeLeInt(header, SAMPLE_RATE)
-        writeLeInt(header, SAMPLE_RATE * 2)
-        writeLeShort(header, 2)
-        writeLeShort(header, 16)
-        header.writeBytes("data")
-        writeLeInt(header, pcmSize)
-        frames.forEach { samples ->
-            samples.forEach { sample ->
-                header.writeByte(sample.toInt() and 0xff)
-                header.writeByte((sample.toInt() shr 8) and 0xff)
-            }
-        }
-        header.flush()
-        return output.toByteArray()
-    }
-
-    private fun writeLeInt(out: DataOutputStream, value: Int) {
-        out.writeByte(value and 0xff)
-        out.writeByte((value shr 8) and 0xff)
-        out.writeByte((value shr 16) and 0xff)
-        out.writeByte((value shr 24) and 0xff)
-    }
-
-    private fun writeLeShort(out: DataOutputStream, value: Int) {
-        out.writeByte(value and 0xff)
-        out.writeByte((value shr 8) and 0xff)
-    }
-
-    private fun transcribe(wav: ByteArray): String {
-        var connection: HttpURLConnection? = null
-        val requestStartedAt = android.os.SystemClock.elapsedRealtime()
-        return try {
-            val url = URL("${BuildConfig.JASMIN_API_BASE_URL.trimEnd('/')}/api/stt")
-            val conn = (url.openConnection() as HttpURLConnection).apply {
-                connection = this
-                requestMethod = "POST"
-                connectTimeout = 15000
-                readTimeout = 25000
-                doOutput = true
-                setRequestProperty("Content-Type", "application/octet-stream")
-                setRequestProperty("Accept", "application/json")
-            }
-            conn.outputStream.use { it.write(wav) }
-            val code = conn.responseCode
-            val body = (if (code in 200..299) conn.inputStream else conn.errorStream)
-                ?.bufferedReader()
-                ?.use { it.readText() }
-                .orEmpty()
-            if (code !in 200..299) {
-                Log.w(TAG, "STT HTTP $code: $body")
-                status("VOICE SERVICE ERROR: HTTP $code — MICROPHONE STILL ACTIVE")
-                ""
-            } else {
-                val json = JSONObject(body)
-                json.optString("transcript").trim()
-            }
-        } catch (e: Exception) {
-            Log.e(TAG, "STT request failed", e)
-            status("VOICE NETWORK ERROR — MICROPHONE STILL ACTIVE")
-            ""
-        } finally {
-            connection?.disconnect()
-            Log.i(TAG, "STT request completed in ${android.os.SystemClock.elapsedRealtime() - requestStartedAt} ms")
         }
     }
 
@@ -359,9 +243,13 @@ class BengaliLiveSpeechEngine(
     fun stop() {
         if (!running.getAndSet(false)) return
         captureThread?.interrupt()
-        sttExecutor.shutdownNow()
+        try { socket?.send(JSONObject().put("event", "end").toString()) } catch (_: Exception) {}
+        try { socket?.close(1000, "user stopped") } catch (_: Exception) {}
+        socket = null
         try { recorder?.stop() } catch (_: Exception) {}
         releaseAudio()
+        httpClient.dispatcher.executorService.shutdown()
+        httpClient.connectionPool.evictAll()
     }
 
     private fun releaseAudio() {
