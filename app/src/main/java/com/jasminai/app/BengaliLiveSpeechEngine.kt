@@ -9,6 +9,7 @@ import android.media.audiofx.AutomaticGainControl
 import android.media.audiofx.NoiseSuppressor
 import android.os.Handler
 import android.os.Looper
+import android.os.SystemClock
 import android.util.Base64
 import android.util.Log
 import kotlinx.coroutines.Dispatchers
@@ -49,6 +50,7 @@ class BengaliLiveSpeechEngine(
     private val muted = AtomicBoolean(false)
     private val socketReady = CountDownLatch(1)
     private val providerReady = AtomicBoolean(false)
+    @Volatile private var speechStartedAtMs: Long? = null
     private val mainHandler = Handler(Looper.getMainLooper())
     private val httpClient = OkHttpClient.Builder()
         .connectTimeout(12, TimeUnit.SECONDS)
@@ -95,7 +97,11 @@ class BengaliLiveSpeechEngine(
                                     Log.i(TAG, "Sarvam realtime STT session ready")
                                     socketReady.countDown()
                                 }
-                                "vad.speech_start" -> mainHandler.post { if (running.get()) onSpeechStarted() }
+                                "vad.speech_start" -> {
+                                    speechStartedAtMs = SystemClock.elapsedRealtime()
+                                    Log.i(TAG, "vad.speech_start received")
+                                    mainHandler.post { if (running.get()) onSpeechStarted() }
+                                }
                                 "transcript.partial" -> {
                                     val transcript = event.optString("text").trim()
                                     if (transcript.isNotBlank()) mainHandler.post {
@@ -103,9 +109,16 @@ class BengaliLiveSpeechEngine(
                                     }
                                 }
                                 "transcript.final" -> {
+                                    val receivedAt = SystemClock.elapsedRealtime()
                                     val transcript = event.optString("text").trim()
+                                    val speechStartedAt = speechStartedAtMs
+                                    speechStartedAtMs = null
+                                    Log.i(TAG, "transcript.final received: vadToFinalMs=" + (speechStartedAt?.let { receivedAt - it }) + ", chars=" + transcript.length)
                                     if (transcript.isNotBlank()) mainHandler.post {
-                                        if (running.get()) onFinal(transcript)
+                                        if (running.get()) {
+                                            Log.i(TAG, "transcript.final callback dispatch delay: " + (SystemClock.elapsedRealtime() - receivedAt) + "ms")
+                                            onFinal(transcript)
+                                        }
                                     }
                                 }
                                 "error" -> {
