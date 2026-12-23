@@ -426,7 +426,19 @@ httpServer.on("upgrade", (request, socket, head) => {
       let ttsSocket;
       let finalResolve;
       let finalError = null;
+      let flushesSent = 0;
+      let flushesReceived = 0;
+      let generationFinished = false;
       const finalEvent = new Promise(resolve => { finalResolve = resolve; });
+      const maybeFinishTts = () => {
+        if (generationFinished && flushesReceived >= flushesSent) finalResolve();
+      };
+      const flushTts = () => {
+        if (ttsSocket?.readyState === WebSocket.OPEN) {
+          flushesSent += 1;
+          ttsSocket.send(JSON.stringify({ type: "flush" }));
+        }
+      };
       const sendJson = value => {
         if (!closed && client.readyState === WebSocket.OPEN) client.send(JSON.stringify(value));
       };
@@ -464,7 +476,8 @@ httpServer.on("upgrade", (request, socket, head) => {
               if (packet.type === "audio" && packet.data?.audio) {
                 if (!closed && client.readyState === WebSocket.OPEN) client.send(Buffer.from(packet.data.audio, "base64"), { binary: true });
               } else if (packet.type === "event" && packet.data?.event_type === "final") {
-                finalResolve();
+                flushesReceived += 1;
+                maybeFinishTts();
               } else if (packet.type === "error") {
                 finalError = new Error(packet.data?.message || "Sarvam TTS stream failed.");
                 finalResolve();
@@ -511,17 +524,23 @@ httpServer.on("upgrade", (request, socket, head) => {
             while ((match = boundary.exec(pendingText)) !== null) {
               const end = match.index + match[0].length;
               sendTtsText(pendingText.slice(0, end));
+              flushTts();
               pendingText = pendingText.slice(end);
               boundary.lastIndex = 0;
             }
             if (pendingText.length >= 50) {
               sendTtsText(pendingText);
+              flushTts();
               pendingText = "";
             }
           }
           if (closed) return;
-          if (pendingText.trim()) sendTtsText(pendingText);
-          ttsSocket.send(JSON.stringify({ type: "flush" }));
+          if (pendingText.trim()) {
+            sendTtsText(pendingText);
+            flushTts();
+          }
+          generationFinished = true;
+          maybeFinishTts();
           await Promise.race([
             finalEvent,
             new Promise((_, reject) => setTimeout(() => reject(new Error("Sarvam TTS stream timed out.")), 45000))
