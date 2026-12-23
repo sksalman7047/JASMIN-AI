@@ -20,11 +20,31 @@ app.use("/api", rateLimit({
 
 const port = Number(process.env.PORT || 3000);
 
-const ai = process.env.GEMINI_API_KEY
-  ? new GoogleGenAI({
-      apiKey: process.env.GEMINI_API_KEY
-    })
-  : null;
+function getRequestGeminiClient(req) {
+  const key = String(req.get("x-gemini-api-key") || "").trim();
+  return key ? new GoogleGenAI({ apiKey: key }) : null;
+}
+
+app.post("/api/validate-gemini-key", async (req, res) => {
+  const apiKey = String(req.body?.apiKey || "").trim();
+  if (!apiKey || apiKey.length > 256) return res.status(400).json({ valid: false, error: "Google Gemini API Key ফাঁকা বা ভুল format-এর।" });
+  try {
+    const client = new GoogleGenAI({ apiKey });
+    await client.models.generateContent({
+      model: process.env.GEMINI_MODEL || "gemini-3.5-flash-lite",
+      contents: "Reply with OK.",
+      config: { maxOutputTokens: 2, thinkingConfig: { thinkingLevel: "MINIMAL" } }
+    });
+    return res.json({ valid: true });
+  } catch (error) {
+    const status = Number(error?.status || error?.code || 0);
+    const invalid = status === 400 || status === 401 || status === 403;
+    return res.status(invalid ? 401 : 502).json({
+      valid: false,
+      error: invalid ? "Google API Key গ্রহণ করেনি। AI Studio থেকে সঠিক Gemini API Key বসাও।" : "Google API Key যাচাই করার সময় Google-এর সঙ্গে সংযোগ হয়নি। পরে আবার চেষ্টা করো।"
+    });
+  }
+});
 
 app.get("/health", (_req, res) => {
   res.json({
@@ -92,7 +112,8 @@ app.post("/api/stt", express.raw({
 app.post("/api/vision", async (req, res) => {
   const requestStartedAt = Date.now();
   try {
-    if (!ai) {
+    const requestAi = getRequestGeminiClient(req);
+    if (!requestAi) {
       return res.status(503).json({ error: "Gemini API key is not configured." });
     }
 
@@ -109,7 +130,7 @@ app.post("/api/vision", async (req, res) => {
     }
 
     const startedAt = Date.now();
-    const response = await ai.models.generateContent({
+    const response = await requestAi.models.generateContent({
       model: process.env.GEMINI_MODEL || "gemini-3.5-flash-lite",
       contents: [{
         role: "user",
@@ -150,7 +171,8 @@ Never claim to see details that are not visible. Do not infer sensitive personal
 app.post("/api/chat", async (req, res) => {
   const requestStartedAt = Date.now();
   try {
-    if (!ai) {
+    const requestAi = getRequestGeminiClient(req);
+    if (!requestAi) {
       return res.status(503).json({
         error: "Gemini API key is not configured."
       });
@@ -188,7 +210,7 @@ app.post("/api/chat", async (req, res) => {
     });
 
     const geminiStartedAt = Date.now();
-    const response = await ai.models.generateContent({
+    const response = await requestAi.models.generateContent({
       model: process.env.GEMINI_MODEL || "gemini-3.5-flash-lite",
       contents: conversation,
       config: {
@@ -244,9 +266,8 @@ app.post("/api/chat/stream", async (req, res) => {
   let streamStarted = false;
 
   try {
-    if (!ai) {
-      return res.status(503).json({ error: "Gemini API key is not configured." });
-    }
+    const requestAi = getRequestGeminiClient(req);
+    if (!requestAi) return res.status(401).json({ error: "Google Gemini API Key is required." });
 
     const message = String(req.body?.message || "").trim();
     if (!message || message.length > 8000) {
@@ -269,7 +290,7 @@ app.post("/api/chat/stream", async (req, res) => {
     conversation.push({ role: "user", parts: [{ text: message }] });
 
     const geminiStartedAt = Date.now();
-    const responseStream = await ai.models.generateContentStream({
+    const responseStream = await requestAi.models.generateContentStream({
       model: process.env.GEMINI_MODEL || "gemini-3.5-flash-lite",
       contents: conversation,
       config: {
@@ -429,11 +450,13 @@ httpServer.on("upgrade", (request, socket, head) => {
         if (!attempts.some(timestamp => now - timestamp < 60000)) voiceStreamAttempts.delete(ip);
       }
     }
-    if (!process.env.SARVAM_API_KEY || !ai) {
-      socket.write("HTTP/1.1 503 Service Unavailable\r\n\r\n");
+    const geminiKey = String(request.headers["x-gemini-api-key"] || "").trim();
+    if (!process.env.SARVAM_API_KEY || !geminiKey) {
+      socket.write("HTTP/1.1 401 Unauthorized\r\nConnection: close\r\n\r\n");
       socket.destroy();
       return;
     }
+    const voiceAi = new GoogleGenAI({ apiKey: geminiKey });
     voiceStreamServer.handleUpgrade(request, socket, head, (client) => {
       let closed = false;
       let started = false;
@@ -518,7 +541,7 @@ httpServer.on("upgrade", (request, socket, head) => {
           }));
 
           const startedAt = Date.now();
-          const responseStream = await ai.models.generateContentStream({
+          const responseStream = await voiceAi.models.generateContentStream({
             model: process.env.GEMINI_MODEL || "gemini-3.5-flash-lite",
             contents: conversation,
             config: {
