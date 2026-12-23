@@ -698,7 +698,8 @@ private fun JasminScreen(
 
     fun startBengaliLiveListening() {
         if (liveSpeechEngine != null) return
-        voiceOnlyMode = true
+        // Keep the Rox-style Home screen visible while the live mic runs.
+        voiceOnlyMode = false
         continuousVoiceMode = true
         selectedTab = "Home"
         status = "STARTING CONTINUOUS BENGALI MICROPHONE..."
@@ -1123,7 +1124,8 @@ private fun JasminScreen(
 
     fun startListening() {
         if (busy || listening || liveSpeechEngine != null) return
-        voiceOnlyMode = true
+        // Mic tap starts listening in-place; never navigate to VoiceOnlyScreen.
+        voiceOnlyMode = false
         selectedTab = "Home"
         continuousVoiceMode = true
         val requested = mutableListOf(Manifest.permission.RECORD_AUDIO)
@@ -1135,7 +1137,8 @@ private fun JasminScreen(
 
     LaunchedEffect(startVoiceRequest) {
         if (startVoiceRequest) {
-            selectedTab = "Chat"
+            selectedTab = "Home"
+            voiceOnlyMode = false
             status = "WAKE WORD DETECTED"
 
             try {
