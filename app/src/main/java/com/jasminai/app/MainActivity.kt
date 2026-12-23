@@ -90,11 +90,15 @@ private enum class JasminState {
 private class JasminPlaybackController {
     @Volatile var player: android.media.MediaPlayer? = null
     @Volatile var interruptPlayback: (() -> Unit)? = null
+    @Volatile var streamStop: (() -> Unit)? = null
 
     fun stop() {
+        streamStop?.invoke()
         interruptPlayback?.invoke()
     }
 }
+
+private data class VoiceStreamResult(val text: String, val error: String? = null)
 
 private fun jasminRecognitionIntent(): Intent =
     Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
