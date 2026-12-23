@@ -670,6 +670,9 @@ LANGUAGE:
     upstream.on("open", () => {
       console.log("Sarvam realtime STT transport connected; waiting for session.begin");
     });
+    let lastAudioInputAt = null;
+    let lastVadSpeechStartAt = null;
+    let audioPacketsSinceFinal = 0;
     upstream.on("message", (data, isBinary) => {
       if (client.readyState !== WebSocket.OPEN) return;
       if (!isBinary) {
@@ -677,6 +680,19 @@ LANGUAGE:
           const event = JSON.parse(data.toString());
           if (event.event === "session.begin") {
             client.send(JSON.stringify({ event: "proxy.ready" }));
+          } else if (event.event === "vad.speech_start") {
+            lastVadSpeechStartAt = Date.now();
+            audioPacketsSinceFinal = 0;
+          } else if (event.event === "transcript.final") {
+            const now = Date.now();
+            console.log("realtime STT final timing", {
+              vadToFinalMs: lastVadSpeechStartAt === null ? null : now - lastVadSpeechStartAt,
+              audioTailToFinalMs: lastAudioInputAt === null ? null : now - lastAudioInputAt,
+              audioPacketsSinceFinal,
+              transcriptLength: String(event.text || "").trim().length
+            });
+            lastVadSpeechStartAt = null;
+            audioPacketsSinceFinal = 0;
           }
         } catch {}
       }
@@ -696,6 +712,10 @@ LANGUAGE:
       else {
         try {
           const message = JSON.parse(data.toString());
+          if (message.event === "audio_input") {
+            lastAudioInputAt = Date.now();
+            audioPacketsSinceFinal += 1;
+          }
           if (["audio_input", "end", "ping", "config.update"].includes(message.event)) upstream.send(JSON.stringify(message));
         } catch {
           client.send(JSON.stringify({ event: "error", code: "invalid_client_message", is_fatal: false, message: "Invalid realtime audio message." }));
