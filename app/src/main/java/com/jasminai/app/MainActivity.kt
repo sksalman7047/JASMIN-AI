@@ -1158,6 +1158,13 @@ private fun JasminScreen(
                         onMic = { startListening() },
                         onVoiceToggle = { voiceEnabled = !voiceEnabled },
                         onChat = { selectedTab = "Chat" },
+                        onCamera = {
+                            try {
+                                context.startActivity(Intent(android.provider.MediaStore.ACTION_IMAGE_CAPTURE))
+                            } catch (e: Exception) {
+                                status = "CAMERA APP NOT AVAILABLE"
+                            }
+                        },
                         onQuickAction = { prompt ->
                             input = prompt
                             selectedTab = "Chat"
@@ -1419,118 +1426,188 @@ private fun HomeScreen(
     onMic: () -> Unit,
     onVoiceToggle: () -> Unit,
     onChat: () -> Unit,
+    onCamera: () -> Unit,
     onQuickAction: (String) -> Unit
 ) {
+    val context = LocalContext.current
     Column(
         modifier = Modifier
             .fillMaxSize()
             .background(
                 Brush.verticalGradient(
-                    listOf(
-                        Color(0xFF090C10),
-                        Color(0xFF05080C),
-                        Color(0xFF020407)
-                    )
+                    listOf(Color(0xFF080B10), Color(0xFF030507), Color(0xFF000000))
                 )
             )
-            .padding(horizontal = 20.dp),
+            .padding(horizontal = 18.dp),
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
-        Spacer(Modifier.weight(0.14f))
+        Spacer(Modifier.height(10.dp))
+
+        Row(
+            Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Column(horizontalAlignment = Alignment.Start) {
+                Text("YOUR AI COMPANION", color = Color(0xFF87919B), fontSize = 8.sp, letterSpacing = 2.sp)
+                Text("JASMIN AI", color = Color(0xFFF0F3F6), fontSize = 16.sp, fontWeight = FontWeight.SemiBold, letterSpacing = 2.sp)
+            }
+            Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
+                OrbControlButton(
+                    icon = if (voiceEnabled) "◖))" else "×",
+                    label = if (voiceEnabled) "VOICE ON" else "VOICE OFF",
+                    active = voiceEnabled,
+                    onClick = onVoiceToggle
+                )
+                OrbControlButton(
+                    icon = "⋮",
+                    label = "MORE",
+                    active = false,
+                    onClick = { onQuickAction("Open JASMIN settings") }
+                )
+            }
+        }
+
+        Spacer(Modifier.weight(0.12f))
 
         Box(
-            modifier = Modifier
+            Modifier
                 .fillMaxWidth()
                 .weight(1f),
             contentAlignment = Alignment.Center
         ) {
-            AiCore(
-                state = state,
-                coreSize = 286.dp
-            )
+            AiCore(state = state, coreSize = 286.dp)
         }
 
         Text(
             when (state) {
-                JasminState.LISTENING -> "LISTENING"
+                JasminState.LISTENING -> "I'M LISTENING"
                 JasminState.THINKING -> "THINKING"
                 JasminState.SPEAKING -> "SPEAKING"
                 JasminState.ERROR -> "VOICE ERROR"
-                else -> "TAP THE MIC TO START"
+                else -> if (wakeListening) "HEY JASMIN IS ACTIVE" else "TAP TO TALK TO JASMIN"
             },
-            color = if (state == JasminState.ERROR) Color(0xFFFF7885) else Color(0xFFB8C0C8),
+            color = if (state == JasminState.ERROR) Color(0xFFFF7885) else Color(0xFFBEC5CC),
             fontSize = 10.sp,
-            letterSpacing = 2.1.sp,
-            textAlign = TextAlign.Center
-        )
-
-        Spacer(Modifier.height(20.dp))
-
-        Box(
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(1.dp)
-                .background(
-                    Brush.horizontalGradient(
-                        listOf(
-                            Color.Transparent,
-                            Color(0xFF69737D).copy(alpha = 0.7f),
-                            Color.Transparent
-                        )
-                    )
-                )
+            letterSpacing = 2.1.sp
         )
 
         Spacer(Modifier.height(12.dp))
-
-        Box(
-            modifier = Modifier
-                .size(62.dp)
-                .clip(CircleShape)
-                .background(
-                    Brush.radialGradient(
-                        listOf(Color(0xFF343B43), Color(0xFF151A20))
-                    )
-                )
-                .border(1.dp, Color(0xFF69737D), CircleShape)
-                .clickable(enabled = state != JasminState.THINKING && state != JasminState.SPEAKING, onClick = onMic),
-            contentAlignment = Alignment.Center
-        ) {
-            Text(
-                if (state == JasminState.LISTENING) "■" else "♩",
-                color = Color(0xFFE6EBF0),
-                fontSize = 25.sp
-            )
-        }
-
-        Spacer(Modifier.height(18.dp))
+        JasminWaveform(active = state == JasminState.LISTENING || state == JasminState.SPEAKING, speaking = state == JasminState.SPEAKING)
+        Spacer(Modifier.height(20.dp))
 
         Row(
-            modifier = Modifier.fillMaxWidth(),
+            Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.Center,
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Text(
-                if (wakeListening) "HEY JASMIN ON" else "HEY JASMIN OFF",
-                color = if (wakeListening) Color(0xFF8FE2CB) else Color(0xFF69737D),
-                fontSize = 9.sp,
-                letterSpacing = 1.3.sp
+            OrbControlButton(
+                icon = "▣",
+                label = "CAMERA",
+                active = false,
+                onClick = onCamera
             )
-            Spacer(Modifier.width(12.dp))
-            TextButton(onClick = onWakeToggle) {
-                Text(if (wakeListening) "STOP" else "ENABLE", color = Color(0xFFBFC8D0), fontSize = 9.sp)
+            Spacer(Modifier.width(28.dp))
+            Box(
+                Modifier
+                    .size(76.dp)
+                    .clip(CircleShape)
+                    .background(Brush.radialGradient(listOf(Color(0xFFF2F4F6), Color(0xFF9CA6B0), Color(0xFF323A43))))
+                    .border(2.dp, Color(0xFFE2E7EC).copy(alpha = 0.75f), CircleShape)
+                    .clickable(enabled = state != JasminState.THINKING && state != JasminState.SPEAKING, onClick = onMic),
+                contentAlignment = Alignment.Center
+            ) {
+                Text(if (state == JasminState.LISTENING) "■" else "✦", color = Color(0xFF111820), fontSize = 27.sp)
             }
+            Spacer(Modifier.width(28.dp))
+            OrbControlButton(
+                icon = "⌕",
+                label = "CHAT",
+                active = false,
+                onClick = onChat
+            )
         }
 
-        Text(
-            status,
-            color = Color(0xFF68737D),
-            fontSize = 8.sp,
-            letterSpacing = 1.sp,
-            maxLines = 1
-        )
+        Spacer(Modifier.height(20.dp))
 
-        Spacer(Modifier.weight(0.18f))
+        Row(
+            Modifier
+                .clip(RoundedCornerShape(22.dp))
+                .background(Color(0xFF15191E))
+                .border(1.dp, Color(0xFF353D45), RoundedCornerShape(22.dp))
+                .clickable(onClick = onWakeToggle)
+                .padding(horizontal = 17.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Box(Modifier.size(7.dp).clip(CircleShape).background(if (wakeListening) Color(0xFF45D6AE) else Color(0xFF747D86)))
+            Spacer(Modifier.width(9.dp))
+            Text(if (wakeListening) "HEY JASMIN  •  ON" else "HEY JASMIN  •  OFF", color = Color(0xFFD7DDE3), fontSize = 9.sp, letterSpacing = 1.3.sp)
+            Spacer(Modifier.width(9.dp))
+            Text(if (wakeListening) "TURN OFF" else "TURN ON", color = Color(0xFF9ADBD2), fontSize = 8.sp, fontWeight = FontWeight.Bold)
+        }
+
+        Spacer(Modifier.height(10.dp))
+        Text(status, color = Color(0xFF737D87), fontSize = 8.sp, letterSpacing = 1.sp, maxLines = 1)
+        Spacer(Modifier.weight(0.14f))
+    }
+}
+
+@Composable
+private fun OrbControlButton(
+    icon: String,
+    label: String,
+    active: Boolean,
+    onClick: () -> Unit
+) {
+    Column(
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(6.dp),
+        modifier = Modifier.clickable(onClick = onClick)
+    ) {
+        Box(
+            Modifier
+                .size(48.dp)
+                .clip(CircleShape)
+                .background(Brush.radialGradient(listOf(Color(0xFF353D46), Color(0xFF10151A))))
+                .border(1.dp, if (active) Color(0xFFB5DAD6) else Color(0xFF5A646E), CircleShape),
+            contentAlignment = Alignment.Center
+        ) {
+            Text(icon, color = Color(0xFFE2E8ED), fontSize = 19.sp)
+        }
+        Text(label, color = Color(0xFF929CA6), fontSize = 7.sp, letterSpacing = 1.sp)
+    }
+}
+
+@Composable
+private fun JasminWaveform(active: Boolean, speaking: Boolean) {
+    val transition = rememberInfiniteTransition(label = "jasmin_waveform")
+    val phase by transition.animateFloat(
+        initialValue = 0f,
+        targetValue = (Math.PI * 2).toFloat(),
+        animationSpec = infiniteRepeatable(tween(1100, easing = LinearEasing), RepeatMode.Restart),
+        label = "wave_phase"
+    )
+    Canvas(Modifier.fillMaxWidth().height(34.dp)) {
+        val count = 37
+        val gap = size.width / (count * 1.7f)
+        val barWidth = gap * 0.58f
+        val centerY = size.height / 2f
+        for (i in 0 until count) {
+            val wave = kotlin.math.abs(kotlin.math.sin(phase + i * 0.42f))
+            val envelope = kotlin.math.max(0.12f, 1f - kotlin.math.abs(i - count / 2f) / (count / 2f))
+            val heightFactor = if (active) (0.16f + wave * 0.82f) * envelope else 0.10f + envelope * 0.10f
+            val barHeight = size.height * heightFactor
+            val x = gap * (i + 0.55f)
+            drawLine(
+                color = if (active) {
+                    if (speaking) Color(0xFFD7DEE5).copy(alpha = 0.9f) else Color(0xFF9CCBC8).copy(alpha = 0.9f)
+                } else Color(0xFF75808A).copy(alpha = 0.55f),
+                start = androidx.compose.ui.geometry.Offset(x, centerY - barHeight / 2f),
+                end = androidx.compose.ui.geometry.Offset(x, centerY + barHeight / 2f),
+                strokeWidth = barWidth,
+                cap = androidx.compose.ui.graphics.StrokeCap.Round
+            )
+        }
     }
 }
 
