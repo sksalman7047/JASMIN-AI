@@ -367,9 +367,9 @@ private fun JasminScreen(
             ).find(message)
 
 
-            val clickTextMatch = Regex("""(?:tap|click|open|চাপো|খোলো)\\s+(?:the\\s+)?(?:button\\s+)?(.+)""", RegexOption.IGNORE_CASE).find(message)
-            val typeTextMatch = Regex("""(?:type|লিখো|টাইপ করো)\\s+(.+)""", RegexOption.IGNORE_CASE).find(message)
-            val longPressMatch = Regex("""(?:long press|দীর্ঘক্ষণ চাপো)\\s+(\\d{1,4})\\s*[, ]\\s*(\\d{1,4})""", RegexOption.IGNORE_CASE).find(message)
+            val clickTextMatch = Regex("""(?:tap|click|open|চাপো|খোলো)\s+(?:the\s+)?(?:button\s+)?(.+)""", RegexOption.IGNORE_CASE).find(message)
+            val typeTextMatch = Regex("""(?:type|লিখো|টাইপ করো)\s+(.+)""", RegexOption.IGNORE_CASE).find(message)
+            val longPressMatch = Regex("""(?:long press|দীর্ঘক্ষণ চাপো)\s+(\d{1,4})\s*[, ]\s*(\d{1,4})""", RegexOption.IGNORE_CASE).find(message)
             val callMatch = Regex("""(?:call|phone|কল করো|ফোন করো|ফোন লাগাও)\s+(.+)""", RegexOption.IGNORE_CASE).find(message)
             val normalizedDigits = message.map { ch -> when (ch) { '০' -> '0'; '১' -> '1'; '২' -> '2'; '৩' -> '3'; '৪' -> '4'; '৫' -> '5'; '৬' -> '6'; '৭' -> '7'; '৮' -> '8'; '৯' -> '9'; else -> ch } }.joinToString("")
             val alarmMatch = Regex("""(?:set an alarm|set alarm|alarm|অ্যালার্ম|এলার্ম)\s*(?:for|at|দাও|দিয়ে দাও)?\s*(\d{1,2})(?::(\d{2}))?\s*(am|pm)?""", RegexOption.IGNORE_CASE).find(normalizedDigits)
@@ -436,7 +436,7 @@ private fun JasminScreen(
                     if (service?.setTextOnFocusedField(value) == true) "লেখাটি বর্তমান Text field-এ বসিয়েছি।" else "কোনো Text field Focus করা নেই। আগে যে ঘরে লিখতে চাও সেখানে Tap করো।"
                 }
 
-                clickTextMatch != null && !clickTextMatch.groupValues[1].trim().matches(Regex("""\\d{1,4}\\s*[, ]\\s*\\d{1,4}""")) -> {
+                clickTextMatch != null && !clickTextMatch.groupValues[1].trim().matches(Regex("""\d{1,4}\s*[, ]\s*\d{1,4}""")) -> {
                     val target = clickTextMatch.groupValues[1].trim().trimEnd('.', '!', '?')
                     if (service?.clickText(target) == true) "স্ক্রিনে '$target' লেখা বোতাম বা আইটেমে Tap করেছি।" else "স্ক্রিনে '$target' নামে ক্লিকযোগ্য আইটেম পাইনি।"
                 }
@@ -627,10 +627,10 @@ private fun JasminScreen(
                 scope.launch {
                     val normalized = spoken.lowercase(Locale.ROOT)
                         .filter { it.isLetterOrDigit() || it.isWhitespace() }
-                        .replace(Regex("\s+"), " ").trim()
+                        .replace(Regex("\\s+"), " ").trim()
                     val assistant = currentAssistantSpeech.lowercase(Locale.ROOT)
                         .filter { it.isLetterOrDigit() || it.isWhitespace() }
-                        .replace(Regex("\s+"), " ").trim()
+                        .replace(Regex("\\s+"), " ").trim()
                     val echo = speaking && busy && normalized.isNotBlank() &&
                         (assistant.contains(normalized) ||
                             (assistant.length >= 24 && normalized.contains(assistant.take(24))))
@@ -921,10 +921,10 @@ private fun JasminScreen(
                     if (!spoken.isNullOrBlank()) {
                         val normalizedSpoken = spoken.lowercase(Locale.ROOT)
                             .filter { it.isLetterOrDigit() || it.isWhitespace() }
-                            .replace(Regex("\s+"), " ").trim()
+                            .replace(Regex("\\s+"), " ").trim()
                         val normalizedAssistant = currentAssistantSpeech.lowercase(Locale.ROOT)
                             .filter { it.isLetterOrDigit() || it.isWhitespace() }
-                            .replace(Regex("\s+"), " ").trim()
+                            .replace(Regex("\\s+"), " ").trim()
                         val matchesJasminEcho = speaking && busy &&
                             normalizedSpoken.isNotBlank() &&
                             normalizedAssistant.contains(normalizedSpoken)
@@ -939,7 +939,7 @@ private fun JasminScreen(
                             .lowercase()
                             .trim()
                             .filter { it.isLetterOrDigit() || it.isWhitespace() }
-                            .replace(Regex("\s+"), " ")
+                            .replace(Regex("\\s+"), " ")
 
                         val shouldStopVoice =
                             stopCommand == "stop" ||
@@ -1000,10 +1000,10 @@ private fun JasminScreen(
                     if (speaking && busy && !bargeInDetected && partial.length >= 2) {
                         val heard = partial.lowercase(Locale.ROOT)
                             .filter { it.isLetterOrDigit() || it.isWhitespace() }
-                            .replace(Regex("\s+"), " ").trim()
+                            .replace(Regex("\\s+"), " ").trim()
                         val assistantText = currentAssistantSpeech.lowercase(Locale.ROOT)
                             .filter { it.isLetterOrDigit() || it.isWhitespace() }
-                            .replace(Regex("\s+"), " ").trim()
+                            .replace(Regex("\\s+"), " ").trim()
                         if (heard.isNotBlank() && !assistantText.contains(heard)) {
                             bargeInDetected = true
                             playbackController.stop()
@@ -2321,7 +2321,7 @@ private suspend fun chatRequest(
                 return@withContext "Connection error: HTTP $responseCode - $body"
             }
 
-            Regex("\"reply\"\s*:\s*\"((?:\\\\.|[^\"\\\\])*)\"")
+            Regex("\"reply\"\\s*:\\s*\"((?:\\\\.|[^\"\\\\])*)\"")
                 .find(body)
                 ?.groupValues
                 ?.get(1)
