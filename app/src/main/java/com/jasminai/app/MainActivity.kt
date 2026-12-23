@@ -398,7 +398,7 @@ private fun JasminScreen(
 
 
             val appLaunchMatch = Regex(
-                """(?:open|launch|start|খোলো|খুলে দাও|চালু করো|ওপেন করো)\s+(?:the\s+)?(.+?)(?:\s+app)?$|^(.+?)\s+(?:open|launch|start|খোলো|খুলে দাও|চালু করো|ওপেন করো|open koro|kholo|khule dao|खोलो|खोल दो)$""",
+                """(?:open|launch|start|খোলো|খুলে দাও|চালু করো|ওপেন করো|khol|khol do|kholo|khule dao|chalu koro|खोलो|खोल दो|चालू करो)\s+(?:the\s+)?(.+?)(?:\s+app)?$|^(.+?)\s+(?:open|launch|start|খোলো|খুলে দাও|চালু করো|ওপেন করো|open koro|khol|khol do|kholo|khule dao|chalu koro|खोलो|खोल दो|चालू करो)$""",
                 RegexOption.IGNORE_CASE
             ).find(message)
             val clickTextMatch = Regex("""(?:tap|click|open|চাপো|খোলো)\s+(?:the\s+)?(?:button\s+)?(.+)""", RegexOption.IGNORE_CASE).find(message)
@@ -485,13 +485,19 @@ private fun JasminScreen(
                 appLaunchMatch != null -> {
                     val requestedApp = (appLaunchMatch.groupValues[1].takeIf { it.isNotBlank() }
                         ?: appLaunchMatch.groupValues[2]).trim()
-                        .removeSuffix(" app").trim().trimEnd('.', '!', '?')
+                        .replace(Regex("""\s+app$""", RegexOption.IGNORE_CASE), "")
+                        .trim().trimEnd('.', '!', '?')
                     val normalizedApp = requestedApp.lowercase(Locale.ROOT)
                     val knownPackage = when (normalizedApp) {
-                        "youtube", "ইউটিউব", "यूट्यूब" -> "com.google.android.youtube"
+                        "youtube", "ইউটিউব", "यूट्यूब", "yt" -> "com.google.android.youtube"
+                        "youtube music", "yt music" -> "com.google.android.apps.youtube.music"
                         "whatsapp", "হোয়াটসঅ্যাপ", "হোয়াটসঅ্যাপ" -> "com.whatsapp"
                         "chrome", "google chrome" -> "com.android.chrome"
                         "maps", "google maps", "ম্যাপ" -> "com.google.android.apps.maps"
+                        "settings", "সেটিংস" -> "com.android.settings"
+                        "gmail", "জিমেইল" -> "com.google.android.gm"
+                        "instagram", "ইনস্টাগ্রাম" -> "com.instagram.android"
+                        "facebook", "ফেসবুক" -> "com.facebook.katana"
                         else -> null
                     }
                     try {
@@ -504,12 +510,16 @@ private fun JasminScreen(
                             packageManager.queryIntentActivities(launcherIntent, 0)
                         } else emptyList()
                         val aliases = when (normalizedApp) {
-                            "youtube", "ইউটিউব", "यूट्यूब" -> listOf("youtube", "ইউটিউব")
+                            "youtube", "ইউটিউব", "यूट्यूब", "yt" -> listOf("youtube", "ইউটিউব")
+                            "youtube music", "yt music" -> listOf("youtube music")
                             "whatsapp", "হোয়াটসঅ্যাপ", "হোয়াটসঅ্যাপ" -> listOf("whatsapp", "হোয়াটসঅ্যাপ")
                             "chrome", "google chrome" -> listOf("chrome")
                             "settings", "সেটিংস" -> listOf("settings", "সেটিংস")
                             "camera", "ক্যামেরা" -> listOf("camera", "ক্যামেরা")
                             "maps", "google maps", "ম্যাপ" -> listOf("maps")
+                            "gmail", "জিমেইল" -> listOf("gmail")
+                            "instagram", "ইনস্টাগ্রাম" -> listOf("instagram")
+                            "facebook", "ফেসবুক" -> listOf("facebook")
                             else -> listOf(requestedApp)
                         }
                         val match = installedApps.firstOrNull { info ->
