@@ -11,6 +11,7 @@
     "express": "^4.21.2",
     "cors": "^2.8.5",
     "express-rate-limit": "^7.5.0",
-    "sarvamai": "^1.1.23"
+    "sarvamai": "^1.1.23",
+    "ws": "^8.18.0"
   }
 }
