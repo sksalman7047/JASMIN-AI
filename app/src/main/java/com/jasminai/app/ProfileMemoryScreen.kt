@@ -260,6 +260,24 @@ internal fun ProfileMemoryScreen(
     }
 
     fun saveAll() {
+        if (uid.isBlank() || busy || validatingKey) {
+            message = "Sign in with Google before saving."
+            return
+        }
+        if (apiKey.isBlank()) { saveAllValidated(); return }
+        if (backupEnabled && backupPassword.length < 8) { message = "Backup Password must be at least 8 characters."; return }
+        if (backupEnabled && backupPassword != confirmBackupPassword) { message = "Backup Passwords do not match."; return }
+        validatingKey = true
+        message = "Checking Google API Key..."
+        scope.launch {
+            val validationError = validateGeminiApiKey(apiKey.trim())
+            validatingKey = false
+            if (validationError != null) message = validationError
+            else { message = "Google API Key verified."; saveAllValidated() }
+        }
+    }
+
+    fun saveAllValidated() {
         if (uid.isBlank() || busy) {
             message = "Sign in with Google before saving."
             return
@@ -276,7 +294,13 @@ internal fun ProfileMemoryScreen(
         busy = true
         message = "Saving securely..."
         try {
-            if (apiKey.isNotBlank()) JasminKeyVault.saveOnDevice(context, uid, apiKey.trim())
+            if (apiKey.isNotBlank()) {
+                JasminKeyVault.saveOnDevice(context, uid, apiKey.trim())
+                onApiKeySaved(apiKey.trim())
+            } else {
+                JasminKeyVault.deleteOnDevice(context, uid)
+                onApiKeySaved("")
+            }
         } catch (e: Exception) {
             busy = false
             message = "Phone encryption failed: ${e.message ?: "unknown error"}"
@@ -298,7 +322,7 @@ internal fun ProfileMemoryScreen(
                 onMemorySaved(memoryText)
                 if (apiKey.isBlank() || !backupEnabled) {
                     busy = false
-                    message = "Profile and memory saved to your account."
+                    message = if (apiKey.isBlank()) "Profile and memory saved. Google API Key removed from this phone." else "Google API Key verified and saved securely on this phone."
                 } else {
                     try {
                         val encryptedBackup = JasminKeyVault.encryptForCloud(apiKey.trim(), backupPassword)
@@ -375,11 +399,18 @@ internal fun ProfileMemoryScreen(
                 }
                 try {
                     val restored = JasminKeyVault.decryptFromCloud(snapshot.data ?: emptyMap(), backupPassword)
-                    JasminKeyVault.saveOnDevice(context, uid, restored)
-                    apiKey = restored
-                    backupPassword = ""
-                    busy = false
-                    message = "API Key restored and encrypted on this phone."
+                    scope.launch {
+                        val validationError = validateGeminiApiKey(restored)
+                        if (validationError != null) { busy = false; message = validationError }
+                        else {
+                            JasminKeyVault.saveOnDevice(context, uid, restored)
+                            apiKey = restored
+                            onApiKeySaved(restored)
+                            backupPassword = ""
+                            busy = false
+                            message = "API Key verified, restored and encrypted on this phone."
+                        }
+                    }
                 } catch (_: Exception) {
                     busy = false
                     message = "Restore failed. Check the Backup Password."
@@ -392,6 +423,7 @@ internal fun ProfileMemoryScreen(
     }
 
     fun previewVoiceSample(style: String) {
+        if (apiKey.isBlank()) { message = "Save your Google API Key before testing the voice."; return }
         try {
             lateinit var engine: TextToSpeech
             engine = TextToSpeech(context) { result ->
@@ -644,10 +676,10 @@ internal fun ProfileMemoryScreen(
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
                     Button(
                         onClick = { saveAll() },
-                        enabled = !busy,
+                        enabled = !busy && !validatingKey,
                         modifier = Modifier.weight(1f),
                         colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFD5DBE2), contentColor = Color(0xFF171B20))
-                    ) { Text(if (busy) "Saving..." else "Save") }
+                    ) { Text(if (validatingKey) "Checking..." else if (busy) "Saving..." else "Save") }
                     OutlinedButton(onClick = { restoreKey() }, enabled = !busy && hasCloudBackup, modifier = Modifier.weight(1f)) {
                         Text("Restore", color = Color(0xFFDDE2E7))
                     }
