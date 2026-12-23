@@ -1154,12 +1154,7 @@ private fun JasminScreen(
                     "Home" -> HomeScreen(
                         status = status,
                         state = jasminState,
-                        voiceEnabled = voiceEnabled,
-                        wakeListening = wakeListening,
-                        onWakeToggle = { toggleWakeListening() },
                         onMic = { startListening() },
-                        onVoiceToggle = { voiceEnabled = !voiceEnabled },
-                        onChat = { selectedTab = "Chat" },
                         onProfile = { selectedTab = "Profile" },
                         onMenuAction = { action ->
                             when (action) {
@@ -1167,21 +1162,13 @@ private fun JasminScreen(
                                 "Explore" -> selectedTab = "Explore"
                                 "Permissions" -> selectedTab = "Permissions"
                                 "Camera" -> {
-                                    try { context.startActivity(Intent(android.provider.MediaStore.ACTION_IMAGE_CAPTURE)) }
-                                    catch (_: Exception) { status = "CAMERA APP NOT AVAILABLE" }
+                                    try {
+                                        context.startActivity(Intent(android.provider.MediaStore.ACTION_IMAGE_CAPTURE))
+                                    } catch (_: Exception) {
+                                        status = "CAMERA APP NOT AVAILABLE"
+                                    }
                                 }
                             }
-                        },
-                        onCamera = {
-                            try {
-                                context.startActivity(Intent(android.provider.MediaStore.ACTION_IMAGE_CAPTURE))
-                            } catch (e: Exception) {
-                                status = "CAMERA APP NOT AVAILABLE"
-                            }
-                        },
-                        onQuickAction = { prompt ->
-                            input = prompt
-                            selectedTab = "Chat"
                         }
                     )
 
