@@ -590,7 +590,7 @@ private fun JasminScreen(
                 }
 
                 lower.contains("pause music") || lower.contains("pause song") -> {
-                    if (JasminNotificationListenerService.performMediaAction(context, "pause")) "Music paused." else "No active media session was available."
+                    if (JasminMediaActions.perform(context, "pause")) "Music paused." else "No active media session was available."
                 }
 
                 lower.contains("play music") || lower.contains("resume music") -> {
@@ -1553,15 +1553,15 @@ private fun HomeScreen(
     onCamera: () -> Unit,
     onMenuAction: (String) -> Unit
 ) {
+    val context = LocalContext.current
     var menuExpanded by remember { mutableStateOf(false) }
     var showColourPicker by remember { mutableStateOf(false) }
-    var selectedTheme by remember {
+    var selectedTheme by remember(context) {
         mutableStateOf(
-            LocalContext.current.getSharedPreferences("jasmin_controls", Context.MODE_PRIVATE)
+            context.getSharedPreferences("jasmin_controls", Context.MODE_PRIVATE)
                 .getString("home_theme", "Graphite") ?: "Graphite"
         )
     }
-    val context = LocalContext.current
     val active = state == JasminState.LISTENING ||
         state == JasminState.SPEAKING ||
         state == JasminState.THINKING
