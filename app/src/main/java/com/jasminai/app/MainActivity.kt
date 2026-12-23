@@ -1575,7 +1575,13 @@ private fun HomeScreen(
 
     Box(
         Modifier.fillMaxSize()
-            .background(Brush.verticalGradient(themeColors))
+            .background(
+                Brush.radialGradient(
+                    colors = themeColors,
+                    center = androidx.compose.ui.geometry.Offset(520f, 760f),
+                    radius = 1500f
+                )
+            )
             .navigationBarsPadding()
     ) {
         Column(
@@ -1694,7 +1700,7 @@ private fun HomeScreen(
 
             if (active) {
                 Box(
-                    Modifier.fillMaxWidth().height(258.dp),
+                    Modifier.fillMaxWidth().height(222.dp),
                     contentAlignment = Alignment.Center
                 ) {
                     RoxSoundTrace(active = true)
@@ -1722,7 +1728,7 @@ private fun HomeScreen(
                             onClick = onMuteToggle,
                             active = microphoneMuted
                         )
-                        Spacer(Modifier.width(14.dp))
+                        Spacer(Modifier.width(12.dp))
                         RoxActiveVoiceButton(
                             muted = microphoneMuted,
                             onClick = onStopVoice
@@ -1755,15 +1761,7 @@ private fun HomeScreen(
                         .clickable(onClick = onMic),
                     contentAlignment = Alignment.Center
                 ) {
-                    Text("♩", color = Color(0xFFDDE3E9), fontSize = 29.sp)
-                    Canvas(Modifier.size(24.dp)) {
-                        drawLine(
-                            Color(0xFFDDE3E9),
-                            androidx.compose.ui.geometry.Offset(size.width * 0.15f, size.height * 0.15f),
-                            androidx.compose.ui.geometry.Offset(size.width * 0.85f, size.height * 0.85f),
-                            2.dp.toPx()
-                        )
-                    }
+                    RoxMicGlyph(muted = true)
                 }
                 Spacer(Modifier.height(52.dp))
             }
@@ -1839,6 +1837,53 @@ private fun RoxSettingToggle(
 }
 
 @Composable
+private fun RoxMicGlyph(muted: Boolean) {
+    Canvas(Modifier.size(30.dp)) {
+        val stroke = 2.dp.toPx()
+        val micW = size.width * 0.27f
+        val micH = size.height * 0.48f
+        val left = (size.width - micW) / 2f
+        val top = size.height * 0.08f
+        drawRoundRect(
+            Color(0xFFDDE3E9),
+            topLeft = androidx.compose.ui.geometry.Offset(left, top),
+            size = androidx.compose.ui.geometry.Size(micW, micH),
+            cornerRadius = androidx.compose.ui.geometry.CornerRadius(micW / 2f),
+            style = Stroke(stroke)
+        )
+        drawArc(
+            Color(0xFFDDE3E9),
+            startAngle = 0f,
+            sweepAngle = 180f,
+            useCenter = false,
+            topLeft = androidx.compose.ui.geometry.Offset(size.width * 0.25f, size.height * 0.28f),
+            size = androidx.compose.ui.geometry.Size(size.width * 0.5f, size.height * 0.52f),
+            style = Stroke(stroke)
+        )
+        drawLine(
+            Color(0xFFDDE3E9),
+            androidx.compose.ui.geometry.Offset(size.width / 2f, size.height * 0.80f),
+            androidx.compose.ui.geometry.Offset(size.width / 2f, size.height * 0.93f),
+            stroke
+        )
+        drawLine(
+            Color(0xFFDDE3E9),
+            androidx.compose.ui.geometry.Offset(size.width * 0.32f, size.height * 0.94f),
+            androidx.compose.ui.geometry.Offset(size.width * 0.68f, size.height * 0.94f),
+            stroke
+        )
+        if (muted) {
+            drawLine(
+                Color(0xFFDDE3E9),
+                androidx.compose.ui.geometry.Offset(size.width * 0.12f, size.height * 0.10f),
+                androidx.compose.ui.geometry.Offset(size.width * 0.88f, size.height * 0.90f),
+                stroke * 1.15f
+            )
+        }
+    }
+}
+
+@Composable
 private fun RoxRoundControl(
     icon: String,
     label: String,
@@ -1847,7 +1892,7 @@ private fun RoxRoundControl(
 ) {
     Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(5.dp)) {
         Box(
-            Modifier.size(68.dp).clip(CircleShape)
+            Modifier.size(52.dp).clip(CircleShape)
                 .background(
                     if (active) Brush.radialGradient(listOf(Color(0xFF795B22), Color(0xFF30220A)))
                     else Brush.radialGradient(listOf(Color(0xFF454B53), Color(0xFF171A1F)))
@@ -1856,15 +1901,11 @@ private fun RoxRoundControl(
                 .clickable(onClick = onClick),
             contentAlignment = Alignment.Center
         ) {
-            Text(
-                when (icon) {
-                    "mic" -> "♩"
-                    "mic_off" -> "♩̸"
-                    else -> "▣"
-                },
-                color = if (active) Color(0xFFFFD36D) else Color(0xFFE1E6EB),
-                fontSize = 24.sp
-            )
+            if (icon == "mic" || icon == "mic_off") {
+                RoxMicGlyph(muted = icon == "mic_off")
+            } else {
+                Text("▣", color = Color(0xFFE1E6EB), fontSize = 24.sp)
+            }
         }
         if (label.isNotEmpty()) Text(label, color = Color(0xFF9DA6B0), fontSize = 8.sp, letterSpacing = 1.sp)
     }
@@ -1876,7 +1917,7 @@ private fun RoxActiveVoiceButton(
     onClick: () -> Unit
 ) {
     Box(
-        Modifier.size(252.dp).clip(CircleShape)
+        Modifier.size(208.dp).clip(CircleShape)
             .background(Color(0x3A8E969F))
             .clickable(onClick = onClick),
         contentAlignment = Alignment.Center
@@ -1888,7 +1929,7 @@ private fun RoxActiveVoiceButton(
             contentAlignment = Alignment.Center
         ) {
             Box(
-                Modifier.size(102.dp).clip(CircleShape)
+                Modifier.size(78.dp).clip(CircleShape)
                     .background(Brush.radialGradient(listOf(Color(0xFF8E98A3), Color(0xFF343C45))))
                     .border(2.dp, Color(0xFFBFC7D0).copy(alpha = 0.65f), CircleShape),
                 contentAlignment = Alignment.Center
