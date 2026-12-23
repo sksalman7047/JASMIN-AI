@@ -114,19 +114,6 @@ internal fun JasminCameraScreen(
                 Spacer(Modifier.width(9.dp))
                 Text("Jasmin is watching", color = Color.White, fontSize = 13.sp)
             }
-            Spacer(Modifier.weight(1f))
-            Text(
-                "×",
-                color = Color.White,
-                fontSize = 22.sp,
-                modifier = Modifier
-                    .size(40.dp)
-                    .clip(CircleShape)
-                    .background(Color(0xB526292E))
-                    .border(1.dp, Color(0xFF686F78), CircleShape)
-                    .clickable(onClick = onClose)
-                    .wrapContentHeight(align = Alignment.CenterVertically)
-            )
         }
 
         Row(
