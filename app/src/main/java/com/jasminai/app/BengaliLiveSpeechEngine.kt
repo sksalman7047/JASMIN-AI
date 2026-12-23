@@ -281,7 +281,7 @@ class BengaliLiveSpeechEngine(
                 .orEmpty()
             if (code !in 200..299) {
                 Log.w(TAG, "STT HTTP $code: $body")
-                fail("VOICE SERVICE ERROR: HTTP $code")
+                status("VOICE SERVICE ERROR: HTTP $code — MICROPHONE STILL ACTIVE")
                 ""
             } else {
                 val json = JSONObject(body)
@@ -289,7 +289,7 @@ class BengaliLiveSpeechEngine(
             }
         } catch (e: Exception) {
             Log.e(TAG, "STT request failed", e)
-            fail("VOICE NETWORK ERROR")
+            status("VOICE NETWORK ERROR — MICROPHONE STILL ACTIVE")
             ""
         } finally {
             connection?.disconnect()
