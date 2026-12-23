@@ -31,7 +31,7 @@ app.post("/api/validate-gemini-key", async (req, res) => {
   try {
     const client = new GoogleGenAI({ apiKey });
     await client.models.generateContent({
-      model: process.env.GEMINI_MODEL || "gemini-3.5-flash-lite",
+      model: process.env.GEMINI_MODEL || "gemini-3.1-flash-lite",
       contents: "Reply with OK.",
       config: { maxOutputTokens: 2, thinkingConfig: { thinkingLevel: "MINIMAL" } }
     });
@@ -131,7 +131,7 @@ app.post("/api/vision", async (req, res) => {
 
     const startedAt = Date.now();
     const response = await requestAi.models.generateContent({
-      model: process.env.GEMINI_MODEL || "gemini-3.5-flash-lite",
+      model: process.env.GEMINI_MODEL || "gemini-3.1-flash-lite",
       contents: [{
         role: "user",
         parts: [
@@ -211,7 +211,7 @@ app.post("/api/chat", async (req, res) => {
 
     const geminiStartedAt = Date.now();
     const response = await requestAi.models.generateContent({
-      model: process.env.GEMINI_MODEL || "gemini-3.5-flash-lite",
+      model: process.env.GEMINI_MODEL || "gemini-3.1-flash-lite",
       contents: conversation,
       config: {
         maxOutputTokens: 128,
@@ -291,7 +291,7 @@ app.post("/api/chat/stream", async (req, res) => {
 
     const geminiStartedAt = Date.now();
     const responseStream = await requestAi.models.generateContentStream({
-      model: process.env.GEMINI_MODEL || "gemini-3.5-flash-lite",
+      model: process.env.GEMINI_MODEL || "gemini-3.1-flash-lite",
       contents: conversation,
       config: {
         maxOutputTokens: 128,
@@ -462,6 +462,9 @@ httpServer.on("upgrade", (request, socket, head) => {
       let started = false;
       let fullText = "";
       let pendingText = "";
+      let firstGeminiTokenMs = null;
+      let firstTtsAudioMs = null;
+      let ttsConfigSentAt = null;
       let ttsSocket;
       let finalResolve;
       let finalError = null;
@@ -500,7 +503,7 @@ httpServer.on("upgrade", (request, socket, head) => {
           const startedAt = Date.now();
           // Start Gemini generation while Sarvam TTS is connecting to reduce startup wait.
           const responseStreamPromise = voiceAi.models.generateContentStream({
-            model: process.env.GEMINI_MODEL || "gemini-3.5-flash-lite",
+            model: process.env.GEMINI_MODEL || "gemini-3.1-flash-lite",
             contents: conversation,
             config: {
               maxOutputTokens: 128,
@@ -542,6 +545,10 @@ LANGUAGE:
             try {
               const packet = JSON.parse(data.toString());
               if (packet.type === "audio" && packet.data?.audio) {
+                if (firstTtsAudioMs === null) {
+                  firstTtsAudioMs = Date.now() - startedAt;
+                  console.log("voice first audio timing", { firstGeminiTokenMs, ttsConfigMs: ttsConfigSentAt === null ? null : Date.now() - ttsConfigSentAt, firstTtsAudioMs });
+                }
                 if (!closed && client.readyState === WebSocket.OPEN) client.send(Buffer.from(packet.data.audio, "base64"), { binary: true });
               } else if (packet.type === "event" && packet.data?.event_type === "final") {
                 flushesReceived += 1;
@@ -554,6 +561,7 @@ LANGUAGE:
           });
           const detectedLanguage = /[\u0980-\u09FF]/.test(message) ? "bn-IN" : /[\u0900-\u097F]/.test(message) ? "hi-IN" : "en-IN";
           const language = ["bn-IN", "hi-IN", "en-IN"].includes(payload?.languageCode) ? payload.languageCode : detectedLanguage;
+          ttsConfigSentAt = Date.now();
           ttsSocket.send(JSON.stringify({
             type: "config",
             data: {
@@ -575,6 +583,10 @@ LANGUAGE:
             if (closed) break;
             const text = chunk.text || "";
             if (!text) continue;
+            if (firstGeminiTokenMs === null) {
+              firstGeminiTokenMs = Date.now() - startedAt;
+              console.log("voice first Gemini text timing", { firstGeminiTokenMs });
+            }
             fullText += text;
             pendingText += text;
             sendJson({ event: "text", text });
