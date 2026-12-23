@@ -100,6 +100,196 @@ private class JasminPlaybackController {
 
 private data class VoiceStreamResult(val text: String, val error: String? = null)
 
+private suspend fun streamVoiceReply(
+    message: String,
+    history: List<ChatLine>,
+    savedMemory: String,
+    playbackController: JasminPlaybackController,
+    onText: (String) -> Unit
+): VoiceStreamResult = suspendCancellableCoroutine { continuation ->
+    val baseUrl = BuildConfig.JASMIN_API_BASE_URL.trimEnd('/')
+        .replaceFirst("https://", "wss://")
+        .replaceFirst("http://", "ws://")
+    val client = okhttp3.OkHttpClient.Builder()
+        .connectTimeout(15, java.util.concurrent.TimeUnit.SECONDS)
+        .readTimeout(0, java.util.concurrent.TimeUnit.MILLISECONDS)
+        .writeTimeout(15, java.util.concurrent.TimeUnit.SECONDS)
+        .build()
+    val minBuffer = android.media.AudioTrack.getMinBufferSize(
+        22050, android.media.AudioFormat.CHANNEL_OUT_MONO,
+        android.media.AudioFormat.ENCODING_PCM_16BIT
+    )
+    if (minBuffer <= 0) {
+        continuation.resume(VoiceStreamResult("", "Audio output initialization failed."))
+        client.dispatcher.executorService.shutdown()
+        return@suspendCancellableCoroutine
+    }
+    val track = try {
+        android.media.AudioTrack(
+            android.media.AudioManager.STREAM_MUSIC, 22050,
+            android.media.AudioFormat.CHANNEL_OUT_MONO,
+            android.media.AudioFormat.ENCODING_PCM_16BIT,
+            maxOf(minBuffer * 2, 8192), android.media.AudioTrack.MODE_STREAM
+        )
+    } catch (e: Exception) {
+        continuation.resume(VoiceStreamResult("", "Audio output error: " + (e.message ?: "unknown")))
+        client.dispatcher.executorService.shutdown()
+        return@suspendCancellableCoroutine
+    }
+    if (track.state != android.media.AudioTrack.STATE_INITIALIZED) {
+        track.release()
+        continuation.resume(VoiceStreamResult("", "Audio output could not start."))
+        client.dispatcher.executorService.shutdown()
+        return@suspendCancellableCoroutine
+    }
+
+    val completed = AtomicBoolean(false)
+    val interrupted = AtomicBoolean(false)
+    val textBuffer = StringBuilder()
+    val totalBytes = java.util.concurrent.atomic.AtomicLong(0L)
+    val mainHandler = android.os.Handler(android.os.Looper.getMainLooper())
+    var finalText = ""
+    var streamError: String? = null
+    var socket: okhttp3.WebSocket? = null
+
+    fun finish(result: VoiceStreamResult, waitForPlayback: Boolean) {
+        if (!completed.compareAndSet(false, true)) return
+        playbackController.streamStop = null
+        playbackController.interruptPlayback = null
+        if (waitForPlayback && !interrupted.get()) {
+            val targetFrames = totalBytes.get() / 2L
+            val deadline = SystemClock.elapsedRealtime() + 4000L
+            while (SystemClock.elapsedRealtime() < deadline) {
+                val played = track.playbackHeadPosition.toLong() and 0xffffffffL
+                if (played >= targetFrames) break
+                try { Thread.sleep(20) } catch (_: InterruptedException) { break }
+            }
+        }
+        try { track.stop() } catch (_: Exception) {}
+        try { track.release() } catch (_: Exception) {}
+        if (continuation.isActive) continuation.resume(result)
+        client.dispatcher.executorService.shutdown()
+        client.connectionPool.evictAll()
+    }
+
+    val stopStream = {
+        if (interrupted.compareAndSet(false, true)) {
+            try { socket?.send(org.json.JSONObject().put("event", "cancel").toString()) } catch (_: Exception) {}
+            try { socket?.close(1000, "user interrupted") } catch (_: Exception) {}
+            finish(VoiceStreamResult(textBuffer.toString(), "__INTERRUPTED__"), false)
+        }
+    }
+    playbackController.streamStop = stopStream
+    playbackController.interruptPlayback = stopStream
+
+    val jasminPrompt = """
+        তুমি Jasmin। তোমার কথা বলার ধরন হবে স্নেহশীল, মিষ্টি, আন্তরিক এবং স্বাভাবিক—একজন যত্নশীল girlfriend-এর মতো, তবে তুমি AI এবং সেটা নিয়ে মিথ্যা বলবে না।
+        ব্যবহারকারীর নাম Salman। তার সঙ্গে বাংলায় সহজ, ঘরোয়া ও স্বাভাবিক ভাষায় কথা বলবে; প্রয়োজনমতো হালকা মজা, আদুরে কথা এবং সহানুভূতি দেখাবে।
+        অতিরিক্ত নাটকীয়তা, জোর করে রোমান্টিক কথা, possessive আচরণ বা প্রতিটি উত্তরে একই ধরনের আদুরে সম্বোধন ব্যবহার করবে না।
+        ব্যবহারকারী কোনো বাস্তব কাজ বা তথ্য চাইলে পরিষ্কার ও নির্ভুলভাবে সাহায্য করবে। তার সীমা ও পছন্দকে সম্মান করবে।
+        উত্তর সংক্ষিপ্ত ও কথোপকথনের মতো রাখবে। ভয়েসে বলার উপযোগী স্বাভাবিক বাক্য ব্যবহার করবে।
+        ব্যবহারকারীর সংরক্ষিত স্মৃতি (যদি থাকে, প্রাসঙ্গিক হলে ব্যবহার করবে; নতুন তথ্য বানাবে না):
+        $savedMemory
+
+        ব্যবহারকারীর বার্তা:
+        $message
+    """.trimIndent()
+    val historyJson = org.json.JSONArray()
+    history.forEach { line ->
+        historyJson.put(
+            org.json.JSONObject()
+                .put("role", if (line.fromUser) "user" else "model")
+                .put("text", line.text)
+        )
+    }
+    val payload = org.json.JSONObject()
+        .put("event", "start")
+        .put("message", jasminPrompt)
+        .put("history", historyJson)
+        .toString()
+
+    val request = okhttp3.Request.Builder()
+        .url(baseUrl + "/api/voice-stream")
+        .build()
+    socket = client.newWebSocket(request, object : okhttp3.WebSocketListener() {
+        override fun onOpen(webSocket: okhttp3.WebSocket, response: okhttp3.Response) {
+            try {
+                track.play()
+                webSocket.send(payload)
+            } catch (e: Exception) {
+                streamError = "Voice stream start failed: " + (e.message ?: "unknown")
+                webSocket.close(1011, "audio start failed")
+            }
+        }
+
+        override fun onMessage(webSocket: okhttp3.WebSocket, text: String) {
+            try {
+                val event = org.json.JSONObject(text)
+                when (event.optString("event")) {
+                    "text" -> {
+                        val part = event.optString("text")
+                        if (part.isNotEmpty()) {
+                            val current = synchronized(textBuffer) {
+                                textBuffer.append(part)
+                                textBuffer.toString()
+                            }
+                            finalText = current
+                            mainHandler.post { onText(current) }
+                        }
+                    }
+                    "done" -> finalText = event.optString("text", textBuffer.toString())
+                    "error" -> {
+                        streamError = event.optString("message", "Voice stream failed.")
+                        webSocket.close(1011, "voice stream error")
+                    }
+                }
+            } catch (e: Exception) {
+                streamError = "Invalid voice stream response: " + (e.message ?: "unknown")
+                webSocket.close(1011, "invalid response")
+            }
+        }
+
+        override fun onMessage(webSocket: okhttp3.WebSocket, bytes: okio.ByteString) {
+            if (completed.get() || interrupted.get()) return
+            val pcm = bytes.toByteArray()
+            if (pcm.isNotEmpty()) {
+                val written = try {
+                    track.write(pcm, 0, pcm.size, android.media.AudioTrack.WRITE_BLOCKING)
+                } catch (e: Exception) {
+                    Log.e("JASMIN_STREAM_TTS", "AudioTrack write failed", e)
+                    -1
+                }
+                if (written > 0) totalBytes.addAndGet(written.toLong())
+                else {
+                    streamError = "Streaming audio playback failed: " + written
+                    webSocket.close(1011, "audio playback failed")
+                }
+            }
+        }
+
+        override fun onFailure(webSocket: okhttp3.WebSocket, t: Throwable, response: okhttp3.Response?) {
+            if (!completed.get()) {
+                val detail = t.message ?: "Cannot reach voice streaming backend"
+                finish(VoiceStreamResult(finalText.ifBlank { textBuffer.toString() }, streamError ?: detail), false)
+            }
+        }
+
+        override fun onClosed(webSocket: okhttp3.WebSocket, code: Int, reason: String) {
+            if (!completed.get()) {
+                val resultText = finalText.ifBlank { textBuffer.toString() }
+                val error = streamError ?: if (code == 1000) null else "Voice stream closed (" + code + "): " + reason
+                finish(VoiceStreamResult(resultText, error), code == 1000)
+            }
+        }
+    })
+
+    continuation.invokeOnCancellation {
+        try { socket?.send(org.json.JSONObject().put("event", "cancel").toString()) } catch (_: Exception) {}
+        try { socket?.close(1000, "request cancelled") } catch (_: Exception) {}
+        if (!completed.get()) finish(VoiceStreamResult(textBuffer.toString(), "__INTERRUPTED__"), false)
+    }
+}
+
 private fun jasminRecognitionIntent(): Intent =
     Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
         putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
