@@ -228,7 +228,11 @@ class BengaliLiveSpeechEngine(
                 break
             }
             if (count <= 0) {
-                if (count < 0) fail("MIC ERROR: AUDIO_READ_$count")
+                if (count < 0) {
+                    Log.e(TAG, "AudioRecord returned fatal read code=$count")
+                    fail("MIC ERROR: AUDIO_READ_$count")
+                    break
+                }
                 continue
             }
             for (i in 0 until count) {
