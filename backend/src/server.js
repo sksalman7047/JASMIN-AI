@@ -471,7 +471,8 @@ httpServer.on("upgrade", (request, socket, head) => {
               }
             } catch (error) { console.error("TTS packet error:", error.message); }
           });
-          const language = /[\u0980-\u09FF]/.test(message) ? "bn-IN" : /[\u0900-\u097F]/.test(message) ? "hi-IN" : "en-IN";
+          const detectedLanguage = /[\u0980-\u09FF]/.test(message) ? "bn-IN" : /[\u0900-\u097F]/.test(message) ? "hi-IN" : "en-IN";
+          const language = ["bn-IN", "hi-IN", "en-IN"].includes(payload?.languageCode) ? payload.languageCode : detectedLanguage;
           ttsSocket.send(JSON.stringify({
             type: "config",
             data: {
