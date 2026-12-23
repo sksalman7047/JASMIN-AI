@@ -86,8 +86,23 @@ class JasminAccessibilityService : AccessibilityService() {
     }
 
     fun readScreen(): String {
-        return lastScreenText.ifBlank {
-            "স্ক্রিনের কোনো তথ্য পাওয়া যায়নি।"
+        return try {
+            val root = rootInActiveWindow
+            if (root != null) {
+                val output = StringBuilder()
+                collectText(root, output)
+                val current = output.toString().trim().take(12000)
+                if (current.isNotBlank()) {
+                    lastScreenText = current
+                    current
+                } else {
+                    lastScreenText.ifBlank { "স্ক্রিনের কোনো তথ্য পাওয়া যায়নি।" }
+                }
+            } else {
+                lastScreenText.ifBlank { "স্ক্রিনের কোনো তথ্য পাওয়া যায়নি।" }
+            }
+        } catch (_: Exception) {
+            lastScreenText.ifBlank { "স্ক্রিনের কোনো তথ্য পাওয়া যায়নি।" }
         }
     }
 
@@ -155,10 +170,20 @@ class JasminAccessibilityService : AccessibilityService() {
     fun clickText(target: String): Boolean {
         val root = rootInActiveWindow ?: return false
         return try {
-            val nodes = root.findAccessibilityNodeInfosByText(target)
-            val node = nodes.firstOrNull { it.isVisibleToUser && (it.isClickable || it.parent?.isClickable == true) }
-            val clickable = if (node?.isClickable == true) node else node?.parent
-            clickable?.performAction(AccessibilityNodeInfo.ACTION_CLICK) == true
+            val matches = root.findAccessibilityNodeInfosByText(target)
+            for (match in matches) {
+                if (!match.isVisibleToUser) continue
+                var candidate: AccessibilityNodeInfo? = match
+                var depth = 0
+                while (candidate != null && depth < 8) {
+                    if (candidate.isVisibleToUser && candidate.isEnabled && candidate.isClickable) {
+                        if (candidate.performAction(AccessibilityNodeInfo.ACTION_CLICK)) return true
+                    }
+                    candidate = candidate.parent
+                    depth++
+                }
+            }
+            false
         } catch (_: Exception) { false }
     }
 
