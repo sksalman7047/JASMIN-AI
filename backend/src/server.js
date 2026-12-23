@@ -505,7 +505,7 @@ httpServer.on("upgrade", (request, socket, head) => {
             fullText += text;
             pendingText += text;
             sendJson({ event: "text", text });
-            const boundary = /[.!?।!?]+(?:[”"'’)]*)\s+|\n+/g;
+            const boundary = /[.!?।!?]+(?:[”"'’)]*)|\n+/g;
             let match;
             while ((match = boundary.exec(pendingText)) !== null) {
               const end = match.index + match[0].length;
