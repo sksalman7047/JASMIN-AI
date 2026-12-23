@@ -3,6 +3,7 @@ package com.jasminai.app
 import android.Manifest
 import android.content.Context
 import android.content.pm.PackageManager
+import android.graphics.Matrix
 import android.graphics.SurfaceTexture
 import android.hardware.camera2.CameraCaptureSession
 import android.hardware.camera2.CameraCharacteristics
@@ -181,6 +182,22 @@ private fun JasminCameraPreview(
             var device: CameraDevice? = null
             var session: CameraCaptureSession? = null
             var isClosed = false
+            var activePreviewSize: Size? = null
+
+            // TextureView stretches its buffer to the view bounds by default.
+            // Use a centered crop to preserve the camera image's natural proportions.
+            fun updatePreviewTransform() {
+                val previewSize = activePreviewSize ?: return
+                if (view.width <= 0 || view.height <= 0) return
+                val viewRatio = view.width.toFloat() / view.height.toFloat()
+                val bufferRatio = previewSize.width.toFloat() / previewSize.height.toFloat()
+                val scaleX = maxOf(1f, bufferRatio / viewRatio)
+                val scaleY = maxOf(1f, viewRatio / bufferRatio)
+                val transform = Matrix().apply {
+                    setScale(scaleX, scaleY, view.width / 2f, view.height / 2f)
+                }
+                view.setTransform(transform)
+            }
 
             fun startCamera() {
                 if (isClosed || !view.isAvailable) return
@@ -201,6 +218,8 @@ private fun JasminCameraPreview(
                         abs(it.width.toFloat() / it.height - 9f / 16f) * 1000f +
                             abs(it.width * it.height - 1280 * 720).toFloat() / 100000f
                     } ?: Size(720, 1280)
+                    activePreviewSize = size
+                    updatePreviewTransform()
 
                     view.surfaceTexture?.setDefaultBufferSize(size.width, size.height)
                     manager.openCamera(cameraId, object : CameraDevice.StateCallback() {
@@ -266,7 +285,9 @@ private fun JasminCameraPreview(
                 override fun onSurfaceTextureAvailable(surface: SurfaceTexture, width: Int, height: Int) {
                     startCamera()
                 }
-                override fun onSurfaceTextureSizeChanged(surface: SurfaceTexture, width: Int, height: Int) = Unit
+                override fun onSurfaceTextureSizeChanged(surface: SurfaceTexture, width: Int, height: Int) {
+                    updatePreviewTransform()
+                }
                 override fun onSurfaceTextureDestroyed(surface: SurfaceTexture): Boolean = true
                 override fun onSurfaceTextureUpdated(surface: SurfaceTexture) = Unit
             }
