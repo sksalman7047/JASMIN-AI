@@ -143,7 +143,7 @@ private fun isScreenQuestion(message: String): Boolean {
 }
 
 private fun stopLiveMicService(context: Context) {
-    try { context.startService(Intent(context, JasminLiveMicService::class.java).setAction(JasminLiveMicService.ACTION_STOP)) }
+    try { context.stopService(Intent(context, JasminLiveMicService::class.java)) }
     catch (e: Exception) { Log.w("JASMIN_LIVE_ASR", "Could not stop microphone service", e) }
 }
 private fun setLiveMicMuted(context: Context, muted: Boolean) {
@@ -876,8 +876,6 @@ private fun JasminScreen(
 
     val speechEndAtMs = remember { longArrayOf(0L) }
 
-
-    DisposableEffect(Unit) { onDispose { } }
 
     DisposableEffect(recognizer) {
         if (recognizer != null) {
