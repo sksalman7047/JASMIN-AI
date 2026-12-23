@@ -41,9 +41,11 @@
         android:roundIcon="@drawable/jasmin_launcher"
         android:usesCleartextTraffic="false">
 
-        <receiver
-            android:name=".JasminVoiceActionReceiver"
-            android:exported="false" />
+        <service
+            android:name=".JasminLiveMicService"
+            android:exported="false"
+            android:stopWithTask="true"
+            android:foregroundServiceType="microphone" />
 
         <service
             android:name=".JasminWakeService"
