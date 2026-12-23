@@ -590,8 +590,11 @@ private fun JasminScreen(
                     if (message.equals("LISTENING...", ignoreCase = true)) {
                         listening = true
                         jasminState = JasminState.LISTENING
-                    } else if (message.startsWith("PROCESSING SPEECH") ||
-                        message.startsWith("MIC ERROR")) {
+                    } else if (message.startsWith("PROCESSING SPEECH")) {
+                        // AudioRecord remains owned by the live engine while STT runs.
+                        // Keep listening=true so the UI does not show a false retry button.
+                        jasminState = JasminState.THINKING
+                    } else if (message.startsWith("MIC ERROR")) {
                         listening = false
                         jasminState = JasminState.THINKING
                     }
