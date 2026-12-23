@@ -786,13 +786,13 @@ private fun JasminScreen(
                         val stop = normalized == "stop" || normalized.startsWith("stop ") ||
                             normalized in setOf("বন্ধ", "থামো", "থাম", "কথা বলব না", "কথা বলবো না")
                         when {
+                            echo -> Log.d("JASMIN_LIVE_ASR", "Ignored probable speaker echo")
                             stop -> {
                                 continuousVoiceMode = false; voiceOnlyMode = false
                                 stopLiveMicService(context); liveMicActive = false
                                 listening = false; speaking = false; jasminState = JasminState.IDLE
                                 status = "VOICE MODE STOPPED"
                             }
-                            echo -> Log.d("JASMIN_LIVE_ASR", "Ignored probable speaker echo")
                             bargeInDetected && busy -> pendingBargeInText = spoken
                             speaking && busy -> {
                                 bargeInDetected = true; pendingBargeInText = spoken
