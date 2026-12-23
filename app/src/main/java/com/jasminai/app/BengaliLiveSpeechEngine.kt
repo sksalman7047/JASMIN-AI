@@ -17,6 +17,7 @@ import java.io.ByteArrayOutputStream
 import java.io.DataOutputStream
 import java.net.HttpURLConnection
 import java.net.URL
+import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.math.sqrt
 
@@ -38,7 +39,9 @@ class BengaliLiveSpeechEngine(
         private const val SAMPLE_RATE = 16000
         private const val FRAME_SAMPLES = 320 // 20 ms
         private const val SILENCE_END_FRAMES = 20 // 400 ms
-        private const val MIN_SPEECH_FRAMES = 10
+        private const val MIN_SPEECH_FRAMES = 18
+        private const val VOICE_START_FRAMES = 4
+        private const val MIN_VOICED_FRAMES = 8
         private const val MAX_SEGMENT_FRAMES = 1000 // 20 seconds
         private const val PRE_ROLL_FRAMES = 15 // 300 ms
     }
@@ -46,6 +49,10 @@ class BengaliLiveSpeechEngine(
     private val appContext = context.applicationContext
     private val running = AtomicBoolean(false)
     private val muted = AtomicBoolean(false)
+    // Network STT runs away from the capture thread so AudioRecord never stops reading.
+    private val sttExecutor = Executors.newSingleThreadExecutor { runnable ->
+        Thread(runnable, "JasminSpeechRecognition").apply { isDaemon = true }
+    }
     private val mainHandler = Handler(Looper.getMainLooper())
     @Volatile private var recorder: AudioRecord? = null
     @Volatile private var captureThread: Thread? = null
@@ -110,13 +117,8 @@ class BengaliLiveSpeechEngine(
                         Log.w(TAG, "Noise suppressor unavailable for this session", effectError)
                     }
                 }
-                if (AutomaticGainControl.isAvailable()) {
-                    try {
-                        gainControl = AutomaticGainControl.create(input.audioSessionId)?.apply { enabled = true }
-                    } catch (effectError: Exception) {
-                        Log.w(TAG, "Automatic gain control unavailable for this session", effectError)
-                    }
-                }
+                // Leave AGC disabled: it can amplify distant traffic, fans and room noise
+                // until they cross the speech detector's energy threshold.
 
                 input.startRecording()
                 Log.i(TAG, "AudioRecord started; AEC=${echoCanceler?.enabled}, NS=${noiseSuppressor?.enabled}, AGC=${gainControl?.enabled}")
@@ -139,6 +141,8 @@ class BengaliLiveSpeechEngine(
         var speechFrames = ArrayList<ShortArray>()
         var inSpeech = false
         var silenceFrames = 0
+        var voiceStartFrames = 0
+        var voicedFrames = 0
         var noiseFloor = 180.0
 
         while (running.get()) {
@@ -171,15 +175,23 @@ class BengaliLiveSpeechEngine(
                 sum += sample * sample
             }
             val rms = sqrt(sum / count)
-            val threshold = maxOf(520.0, noiseFloor * 2.7)
+            // Higher adaptive floor plus several consecutive voiced frames rejects brief
+            // impacts and quieter distant noise without relying on a single RMS spike.
+            val threshold = maxOf(700.0, noiseFloor * 3.2)
             val voice = rms > threshold
 
             if (!inSpeech) {
-                if (!voice) noiseFloor = (noiseFloor * 0.96) + (rms * 0.04)
+                if (!voice) {
+                    noiseFloor = (noiseFloor * 0.96) + (rms * 0.04)
+                    voiceStartFrames = 0
+                } else {
+                    voiceStartFrames++
+                }
                 preRoll.addLast(copy)
                 while (preRoll.size > PRE_ROLL_FRAMES) preRoll.removeFirst()
-                if (voice) {
+                if (voiceStartFrames >= VOICE_START_FRAMES) {
                     inSpeech = true
+                    voicedFrames = voiceStartFrames
                     mainHandler.post {
                         if (running.get()) onSpeechStarted()
                     }
@@ -193,26 +205,35 @@ class BengaliLiveSpeechEngine(
                 speechFrames.add(copy)
                 if (voice) {
                     silenceFrames = 0
+                    voicedFrames++
                 } else {
                     silenceFrames++
                 }
 
                 val segmentLimit = speechFrames.size >= MAX_SEGMENT_FRAMES
                 if (silenceFrames >= SILENCE_END_FRAMES || segmentLimit) {
-                    val accepted = speechFrames.size >= MIN_SPEECH_FRAMES
+                    val accepted = speechFrames.size >= MIN_SPEECH_FRAMES &&
+                        voicedFrames >= MIN_VOICED_FRAMES
                     val audio = if (accepted) makeWav(speechFrames) else null
                     inSpeech = false
                     silenceFrames = 0
+                    voiceStartFrames = 0
+                    voicedFrames = 0
                     speechFrames = ArrayList()
                     preRoll.clear()
 
                     if (audio != null && running.get()) {
-                        status("PROCESSING SPEECH...")
-                        val transcript = transcribe(audio)
-                        if (running.get() && !muted.get() && transcript.isNotBlank()) {
-                            mainHandler.post { if (running.get()) onFinal(transcript) }
+                        status("LISTENING...")
+                        try {
+                            sttExecutor.execute {
+                                val transcript = transcribe(audio)
+                                if (running.get() && !muted.get() && transcript.isNotBlank()) {
+                                    mainHandler.post { if (running.get()) onFinal(transcript) }
+                                }
+                            }
+                        } catch (e: java.util.concurrent.RejectedExecutionException) {
+                            Log.w(TAG, "STT queue rejected a speech segment", e)
                         }
-                        if (running.get()) status("LISTENING...")
                     } else if (running.get()) {
                         status("LISTENING...")
                     }
@@ -307,6 +328,7 @@ class BengaliLiveSpeechEngine(
     fun stop() {
         if (!running.getAndSet(false)) return
         captureThread?.interrupt()
+        sttExecutor.shutdownNow()
         try { recorder?.stop() } catch (_: Exception) {}
         releaseAudio()
     }
