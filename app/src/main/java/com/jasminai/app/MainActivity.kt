@@ -205,6 +205,11 @@ private suspend fun streamVoiceReply(
     val payload = org.json.JSONObject()
         .put("event", "start")
         .put("message", jasminPrompt)
+        .put("languageCode", when {
+            Regex("[\\u0980-\\u09FF]").containsMatchIn(message) -> "bn-IN"
+            Regex("[\\u0900-\\u097F]").containsMatchIn(message) -> "hi-IN"
+            else -> "en-IN"
+        })
         .put("history", historyJson)
         .toString()
 
