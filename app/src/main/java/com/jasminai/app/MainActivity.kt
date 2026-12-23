@@ -398,7 +398,7 @@ private fun JasminScreen(
 
 
             val appLaunchMatch = Regex(
-                """(?:open|launch|start|খোলো|খুলে দাও|চালু করো|ওপেন করো|khol|khol do|kholo|khule dao|chalu koro|खोलो|खोल दो|चालू करो)\s+(?:the\s+)?(.+?)(?:\s+app)?$|^(.+?)\s+(?:open|launch|start|খোলো|খুলে দাও|চালু করো|ওপেন করো|open koro|khol|khol do|kholo|khule dao|chalu koro|खोलो|खोल दो|चालू करो)$""",
+                """(?:open|launch|start|খুলে দাও|চালু করো|ওপেন করো|খোলো|khol do|khule dao|chalu koro|kholo|khol|खोल दो|चालू करो|खोलो)\s+(?:the\s+)?(.+?)(?:\s+app)?$|^(.+?)\s+(?:open|launch|start|খোলো|খুলে দাও|চালু করো|ওপেন করো|open koro|khol|khol do|kholo|khule dao|chalu koro|खोलो|खोल दो|चालू करो)$""",
                 RegexOption.IGNORE_CASE
             ).find(message)
             val clickTextMatch = Regex("""(?:tap|click|open|চাপো|খোলো)\s+(?:the\s+)?(?:button\s+)?(.+)""", RegexOption.IGNORE_CASE).find(message)
