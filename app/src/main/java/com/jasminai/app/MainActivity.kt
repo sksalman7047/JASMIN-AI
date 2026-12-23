@@ -256,6 +256,12 @@ private fun JasminScreen(
     }
     var liveSpeechEngine by remember { mutableStateOf<BengaliLiveSpeechEngine?>(null) }
     var microphoneMuted by remember { mutableStateOf(false) }
+    var callAssistantEnabled by remember {
+        mutableStateOf(
+            context.getSharedPreferences("jasmin_controls", Context.MODE_PRIVATE)
+                .getBoolean("call_assistant_enabled", true)
+        )
+    }
 
     fun startWakeService() {
         try {
@@ -376,6 +382,8 @@ private fun JasminScreen(
             val alarmMatch = Regex("""(?:set an alarm|set alarm|alarm|অ্যালার্ম|এলার্ম)\s*(?:for|at|দাও|দিয়ে দাও)?\s*(\d{1,2})(?::(\d{2}))?\s*(am|pm)?""", RegexOption.IGNORE_CASE).find(normalizedDigits)
 
             val answer = when {
+                callMatch != null && !callAssistantEnabled -> "Call Assistant বন্ধ আছে। Three dots থেকে এটি চালু করো।"
+
                 callMatch != null -> {
                     val target = callMatch.groupValues[1].trim().trimEnd('.', '!', '?')
                     val digits = target.filter { it.isDigit() || it == '+' }
@@ -1098,6 +1106,22 @@ private fun JasminScreen(
         }
     }
 
+    val accessibilityAllowed = try {
+        val enabled = Settings.Secure.getString(
+            context.contentResolver,
+            Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES
+        ).orEmpty()
+        enabled.contains(context.packageName, ignoreCase = true) &&
+            enabled.contains("JasminAccessibilityService", ignoreCase = true)
+    } catch (_: Exception) { false }
+
+    val notificationAccessAllowed = try {
+        Settings.Secure.getString(
+            context.contentResolver,
+            "enabled_notification_listeners"
+        ).orEmpty().contains(context.packageName, ignoreCase = true)
+    } catch (_: Exception) { false }
+
     MaterialTheme(
         colorScheme = darkColorScheme(
             primary = Cyan,
@@ -1119,7 +1143,7 @@ private fun JasminScreen(
                 )
                 .statusBarsPadding()
         ) {
-            if (voiceOnlyMode || selectedTab != "Home") {
+            if (voiceOnlyMode || (selectedTab != "Home" && selectedTab != "Profile")) {
                 Header(
                     onProfile = { selectedTab = "Home" },
                     onSettings = { selectedTab = "Permissions" }
@@ -1154,7 +1178,44 @@ private fun JasminScreen(
                     "Home" -> HomeScreen(
                         status = status,
                         state = jasminState,
+                        wakeListening = wakeListening,
+                        microphoneMuted = microphoneMuted,
+                        callAssistantEnabled = callAssistantEnabled,
+                        accessibilityAllowed = accessibilityAllowed,
+                        notificationAccessAllowed = notificationAccessAllowed,
                         onMic = { startListening() },
+                        onStopVoice = {
+                            continuousVoiceMode = false
+                            voiceOnlyMode = false
+                            liveSpeechEngine?.stop()
+                            liveSpeechEngine = null
+                            try { recognizer?.cancel() } catch (_: Exception) {}
+                            playbackController.stop()
+                            listening = false
+                            speaking = false
+                            microphoneMuted = false
+                            jasminState = JasminState.IDLE
+                            status = "READY TO ASSIST"
+                        },
+                        onMuteToggle = {
+                            microphoneMuted = !microphoneMuted
+                            liveSpeechEngine?.setMuted(microphoneMuted)
+                            status = if (microphoneMuted) "Muted" else "Listening..."
+                        },
+                        onWakeToggle = { toggleWakeListening() },
+                        onCallAssistantToggle = {
+                            callAssistantEnabled = !callAssistantEnabled
+                            context.getSharedPreferences("jasmin_controls", Context.MODE_PRIVATE)
+                                .edit().putBoolean("call_assistant_enabled", callAssistantEnabled).apply()
+                        },
+                        onAccessibilitySettings = {
+                            try { context.startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)) }
+                            catch (_: Exception) { status = "ACCESSIBILITY SETTINGS UNAVAILABLE" }
+                        },
+                        onNotificationAccessSettings = {
+                            try { context.startActivity(Intent("android.settings.ACTION_NOTIFICATION_LISTENER_SETTINGS")) }
+                            catch (_: Exception) { status = "NOTIFICATION SETTINGS UNAVAILABLE" }
+                        },
                         onProfile = { selectedTab = "Profile" },
                         onCamera = {
                             try {
@@ -1168,13 +1229,6 @@ private fun JasminScreen(
                                 "Chat" -> selectedTab = "Chat"
                                 "Explore" -> selectedTab = "Explore"
                                 "Permissions" -> selectedTab = "Permissions"
-                                "Camera" -> {
-                                    try {
-                                        context.startActivity(Intent(android.provider.MediaStore.ACTION_IMAGE_CAPTURE))
-                                    } catch (_: Exception) {
-                                        status = "CAMERA APP NOT AVAILABLE"
-                                    }
-                                }
                             }
                         }
                     )
@@ -1428,134 +1482,367 @@ private fun VoiceOnlyScreen(
 private fun HomeScreen(
     status: String,
     state: JasminState,
+    wakeListening: Boolean,
+    microphoneMuted: Boolean,
+    callAssistantEnabled: Boolean,
+    accessibilityAllowed: Boolean,
+    notificationAccessAllowed: Boolean,
     onMic: () -> Unit,
+    onStopVoice: () -> Unit,
+    onMuteToggle: () -> Unit,
+    onWakeToggle: () -> Unit,
+    onCallAssistantToggle: () -> Unit,
+    onAccessibilitySettings: () -> Unit,
+    onNotificationAccessSettings: () -> Unit,
     onProfile: () -> Unit,
     onCamera: () -> Unit,
     onMenuAction: (String) -> Unit
 ) {
     var menuExpanded by remember { mutableStateOf(false) }
-    val active = state == JasminState.LISTENING || state == JasminState.SPEAKING
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .background(
-                Brush.radialGradient(
-                    colors = listOf(Color(0xFF30343B), Color(0xFF1B1F25), Color(0xFF0B0E12), Color(0xFF030405)),
-                    center = androidx.compose.ui.geometry.Offset(520f, 820f),
-                    radius = 1450f
-                )
-            )
-            .padding(horizontal = 22.dp),
-        horizontalAlignment = Alignment.CenterHorizontally
-    ) {
-        Spacer(Modifier.height(26.dp))
-        Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
-            Row(
-                Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Box(
-                    Modifier.size(42.dp).clip(CircleShape)
-                        .background(Brush.radialGradient(listOf(Color(0xFF444950), Color(0xFF171A1F))))
-                        .border(1.dp, Color(0xFF69717A), CircleShape)
-                        .clickable(onClick = onProfile),
-                    contentAlignment = Alignment.Center
-                ) { Text("♙", color = Color(0xFFE5E9ED), fontSize = 22.sp) }
+    var showColourPicker by remember { mutableStateOf(false) }
+    var selectedTheme by remember {
+        mutableStateOf(
+            LocalContext.current.getSharedPreferences("jasmin_controls", Context.MODE_PRIVATE)
+                .getString("home_theme", "Graphite") ?: "Graphite"
+        )
+    }
+    val context = LocalContext.current
+    val active = state == JasminState.LISTENING ||
+        state == JasminState.SPEAKING ||
+        state == JasminState.THINKING
 
-                Box {
+    val themeColors = when (selectedTheme) {
+        "Ocean" -> listOf(Color(0xFF24313D), Color(0xFF111E2B), Color(0xFF050A10))
+        "Violet" -> listOf(Color(0xFF302B3B), Color(0xFF17131F), Color(0xFF050407))
+        "Rose" -> listOf(Color(0xFF382C30), Color(0xFF1C1418), Color(0xFF060405))
+        "Emerald" -> listOf(Color(0xFF25352F), Color(0xFF111C18), Color(0xFF030806))
+        "Amber" -> listOf(Color(0xFF373129), Color(0xFF1C1811), Color(0xFF070503))
+        else -> listOf(Color(0xFF30343B), Color(0xFF1B1F25), Color(0xFF0B0E12), Color(0xFF030405))
+    }
+
+    Box(
+        Modifier.fillMaxSize()
+            .background(Brush.verticalGradient(themeColors))
+            .navigationBarsPadding()
+    ) {
+        Column(
+            Modifier.fillMaxSize().padding(horizontal = 22.dp),
+            horizontalAlignment = Alignment.CenterHorizontally
+        ) {
+            Spacer(Modifier.height(26.dp))
+
+            Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+                Row(
+                    Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
                     Box(
                         Modifier.size(42.dp).clip(CircleShape)
-                            .background(Brush.radialGradient(listOf(Color(0xFF444950), Color(0xFF171A1F))))
-                            .border(1.dp, Color(0xFF69717A), CircleShape)
-                            .clickable { menuExpanded = true },
+                            .background(Brush.radialGradient(listOf(Color(0xFF545A62), Color(0xFF171A1F))))
+                            .border(1.dp, Color(0xFF77808A), CircleShape)
+                            .clickable(onClick = onProfile),
                         contentAlignment = Alignment.Center
-                    ) { Text("⋮", color = Color(0xFFE5E9ED), fontSize = 25.sp) }
-                    DropdownMenu(
-                        expanded = menuExpanded,
-                        onDismissRequest = { menuExpanded = false },
-                        modifier = Modifier.background(Color(0xFF20242A))
                     ) {
-                        listOf("Camera", "Chat", "Explore", "Permissions").forEach { item ->
-                            DropdownMenuItem(
-                                text = { Text(item, color = Color(0xFFE8EDF2)) },
-                                onClick = {
-                                    menuExpanded = false
-                                    if (item == "Camera") onCamera() else onMenuAction(item)
-                                }
+                        Text("♙", color = Color(0xFFE8EDF2), fontSize = 22.sp)
+                    }
+
+                    Box {
+                        Box(
+                            Modifier.size(42.dp).clip(CircleShape)
+                                .background(Brush.radialGradient(listOf(Color(0xFF545A62), Color(0xFF171A1F))))
+                                .border(1.dp, Color(0xFF77808A), CircleShape)
+                                .clickable { menuExpanded = true },
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text("⋮", color = Color(0xFFE8EDF2), fontSize = 25.sp)
+                        }
+
+                        DropdownMenu(
+                            expanded = menuExpanded,
+                            onDismissRequest = { menuExpanded = false },
+                            modifier = Modifier
+                                .width(286.dp)
+                                .background(Color(0xED292C31), RoundedCornerShape(19.dp))
+                                .border(1.dp, Color(0xFF555B63), RoundedCornerShape(19.dp))
+                        ) {
+                            Row(
+                                Modifier.fillMaxWidth().clickable { showColourPicker = true }
+                                    .padding(horizontal = 16.dp, vertical = 13.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text("◉", color = Color(0xFFE0E5EA), fontSize = 19.sp)
+                                Spacer(Modifier.width(12.dp))
+                                Text("Colour", color = Color(0xFFE7EBF0), fontSize = 14.sp, modifier = Modifier.weight(1f))
+                                Box(Modifier.size(15.dp).clip(CircleShape).background(themeColors.first()).border(1.dp, Color.White, CircleShape))
+                                Spacer(Modifier.width(10.dp))
+                                Text("›", color = Color(0xFFB8C0C9), fontSize = 22.sp)
+                            }
+                            HorizontalDivider(color = Color(0xFF50565E).copy(alpha = 0.6f))
+
+                            RoxSettingToggle(
+                                title = "Screen reading",
+                                subtitle = "Jasmin can see what's on your screen",
+                                checked = accessibilityAllowed,
+                                onCheckedChange = { onAccessibilitySettings() }
+                            )
+                            RoxSettingToggle(
+                                title = "Screen control",
+                                subtitle = "Jasmin can tap, type and scroll for you",
+                                checked = accessibilityAllowed,
+                                onCheckedChange = { onAccessibilitySettings() }
+                            )
+                            RoxSettingToggle(
+                                title = "Hey Jasmin",
+                                subtitle = "Say 'Hey Jasmin' to open Jasmin from anywhere",
+                                checked = wakeListening,
+                                onCheckedChange = { onWakeToggle() }
+                            )
+                            RoxSettingToggle(
+                                title = "Call assistant",
+                                subtitle = "Allow Jasmin's call commands",
+                                checked = callAssistantEnabled,
+                                onCheckedChange = { onCallAssistantToggle() }
+                            )
+                            RoxSettingToggle(
+                                title = "Notification access",
+                                subtitle = "Read notifications and control media when asked",
+                                checked = notificationAccessAllowed,
+                                onCheckedChange = { onNotificationAccessSettings() }
+                            )
+                            Text(
+                                "Payment apps such as Google Pay and PhonePe may block screen automation. Turn screen reading and screen control off before making payments.",
+                                color = Color(0xFF9EA5AD),
+                                fontSize = 10.sp,
+                                lineHeight = 14.sp,
+                                modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp)
                             )
                         }
                     }
                 }
-            }
-            Box(
-                Modifier.clip(RoundedCornerShape(24.dp))
-                    .background(Brush.verticalGradient(listOf(Color(0xFF333840), Color(0xFF171A1F))))
-                    .border(1.dp, Color(0xFF5A626C), RoundedCornerShape(24.dp))
-                    .padding(horizontal = 24.dp, vertical = 9.dp),
-                contentAlignment = Alignment.Center
-            ) {
-                Text("JASMIN", color = Color(0xFFE6E9ED), fontSize = 13.sp, letterSpacing = 2.4.sp)
-            }
-        }
 
-        Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
-            AiCore(state = state, coreSize = 300.dp)
-        }
-
-        // Rox-style live status line and animated sound trace.
-        Box(Modifier.fillMaxWidth().height(42.dp), contentAlignment = Alignment.Center) {
-            RoxSoundTrace(active = active)
-            Text(
-                when (state) {
-                    JasminState.LISTENING -> "Listening..."
-                    JasminState.THINKING -> "Thinking..."
-                    JasminState.SPEAKING -> "Speaking..."
-                    JasminState.ERROR -> "Something went wrong"
-                    else -> "Tap the mic to start"
-                },
-                color = Color(0xFFD8DCE1),
-                fontSize = 14.sp,
-                letterSpacing = 0.3.sp,
-                modifier = Modifier.background(Color(0xFF15191F).copy(alpha = 0.72f), RoundedCornerShape(18.dp))
-                    .padding(horizontal = 12.dp, vertical = 4.dp)
-            )
-        }
-
-        Spacer(Modifier.height(12.dp))
-        Row(
-            Modifier.fillMaxWidth().height(176.dp),
-            horizontalArrangement = Arrangement.Center,
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            if (active) {
-                RoxRoundControl("mic", "MIC", onMic)
-                Spacer(Modifier.width(16.dp))
-            }
-            Box(
-                Modifier.size(if (active) 174.dp else 166.dp)
-                    .clip(CircleShape)
-                    .background(Brush.radialGradient(listOf(Color(0xFF8C949E).copy(alpha = 0.24f), Color(0xFF4D555F).copy(alpha = 0.28f), Color(0xFF171B20).copy(alpha = 0.9f))))
-                    .border(1.dp, Color(0xFF8A939D).copy(alpha = 0.25f), CircleShape)
-                    .clickable(enabled = state != JasminState.THINKING && state != JasminState.SPEAKING, onClick = onMic),
-                contentAlignment = Alignment.Center
-            ) {
                 Box(
-                    Modifier.size(112.dp)
-                        .clip(CircleShape)
-                        .background(Brush.radialGradient(listOf(Color(0xFFDDE2E8), Color(0xFF929BA6), Color(0xFF39414B))))
-                        .border(1.dp, Color(0xFFE0E5EB).copy(alpha = 0.55f), CircleShape),
+                    Modifier.clip(RoundedCornerShape(24.dp))
+                        .background(Brush.verticalGradient(listOf(Color(0xFF3B4149), Color(0xFF171B20))))
+                        .border(1.dp, Color(0xFF68717B), RoundedCornerShape(24.dp))
+                        .padding(horizontal = 24.dp, vertical = 9.dp),
                     contentAlignment = Alignment.Center
                 ) {
-                    Text(if (state == JasminState.LISTENING) "⌁" else if (state == JasminState.THINKING) "◌" else "◖", color = Color(0xFFE8EDF2), fontSize = 42.sp)
+                    Text("JASMIN", color = Color(0xFFE8EDF2), fontSize = 13.sp, letterSpacing = 2.2.sp)
                 }
             }
+
+            Box(
+                Modifier.weight(1f).fillMaxWidth(),
+                contentAlignment = Alignment.Center
+            ) {
+                AiCore(state = state, coreSize = 310.dp)
+            }
+
             if (active) {
-                Spacer(Modifier.width(16.dp))
-                RoxRoundControl("camera", "CAMERA", onCamera)
+                Box(
+                    Modifier.fillMaxWidth().height(258.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    RoxSoundTrace(active = true)
+                    Text(
+                        when (state) {
+                            JasminState.LISTENING -> if (microphoneMuted) "Muted" else "Listening..."
+                            JasminState.SPEAKING -> "Jasmin is speaking..."
+                            JasminState.THINKING -> "Thinking..."
+                            else -> status
+                        },
+                        color = Color(0xFFD9DEE4),
+                        fontSize = 14.sp,
+                        modifier = Modifier.align(Alignment.Center).background(Color(0xCC20252B), RoundedCornerShape(16.dp))
+                            .padding(horizontal = 10.dp, vertical = 4.dp)
+                    )
+
+                    Row(
+                        Modifier.align(Alignment.BottomCenter).fillMaxWidth().padding(bottom = 4.dp),
+                        horizontalArrangement = Arrangement.Center,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        RoxRoundControl(
+                            icon = if (microphoneMuted) "mic_off" else "mic",
+                            label = "",
+                            onClick = onMuteToggle,
+                            active = microphoneMuted
+                        )
+                        Spacer(Modifier.width(14.dp))
+                        RoxActiveVoiceButton(
+                            muted = microphoneMuted,
+                            onClick = onStopVoice
+                        )
+                        Spacer(Modifier.width(14.dp))
+                        RoxRoundControl("camera", "", onCamera)
+                    }
+                }
+            } else {
+                Spacer(Modifier.height(10.dp))
+                Row(
+                    Modifier.fillMaxWidth().height(32.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.Center
+                ) {
+                    Box(Modifier.weight(1f).height(1.dp).background(Color(0xFF8A939D).copy(alpha = 0.5f)))
+                    Text(
+                        if (state == JasminState.ERROR) "Tap the mic to retry" else "Tap the mic to start",
+                        color = Color(0xFFE0E4E9),
+                        fontSize = 14.sp,
+                        modifier = Modifier.padding(horizontal = 12.dp)
+                    )
+                    Box(Modifier.weight(1f).height(1.dp).background(Color(0xFF8A939D).copy(alpha = 0.5f)))
+                }
+                Spacer(Modifier.height(12.dp))
+                Box(
+                    Modifier.size(72.dp).clip(CircleShape)
+                        .background(Brush.radialGradient(listOf(Color(0xFF454B53), Color(0xFF171B20))))
+                        .border(1.dp, Color(0xFF6D7680), CircleShape)
+                        .clickable(onClick = onMic),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text("♩", color = Color(0xFFDDE3E9), fontSize = 29.sp)
+                    Canvas(Modifier.size(24.dp)) {
+                        drawLine(
+                            Color(0xFFDDE3E9),
+                            androidx.compose.ui.geometry.Offset(size.width * 0.15f, size.height * 0.15f),
+                            androidx.compose.ui.geometry.Offset(size.width * 0.85f, size.height * 0.85f),
+                            2.dp.toPx()
+                        )
+                    }
+                }
+                Spacer(Modifier.height(52.dp))
             }
         }
-        Spacer(Modifier.height(10.dp))
+
+        if (showColourPicker) {
+            AlertDialog(
+                onDismissRequest = { showColourPicker = false },
+                title = { Text("Colour") },
+                text = {
+                    Column(verticalArrangement = Arrangement.spacedBy(9.dp)) {
+                        listOf("Graphite", "Ocean", "Violet", "Rose", "Emerald", "Amber").forEach { name ->
+                            Row(
+                                Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp))
+                                    .clickable {
+                                        selectedTheme = name
+                                        context.getSharedPreferences("jasmin_controls", Context.MODE_PRIVATE)
+                                            .edit().putString("home_theme", name).apply()
+                                        showColourPicker = false
+                                    }.padding(9.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Box(
+                                    Modifier.size(22.dp).clip(CircleShape).background(
+                                        when (name) {
+                                            "Ocean" -> Color(0xFF39566F)
+                                            "Violet" -> Color(0xFF665071)
+                                            "Rose" -> Color(0xFF885C68)
+                                            "Emerald" -> Color(0xFF4C7560)
+                                            "Amber" -> Color(0xFF9B7950)
+                                            else -> Color(0xFF68717B)
+                                        }
+                                    )
+                                )
+                                Spacer(Modifier.width(12.dp))
+                                Text(name)
+                                Spacer(Modifier.weight(1f))
+                                if (selectedTheme == name) Text("✓", color = Color(0xFF76D9B8))
+                            }
+                        }
+                    }
+                },
+                confirmButton = {
+                    TextButton(onClick = { showColourPicker = false }) { Text("Close") }
+                }
+            )
+        }
+    }
+}
+
+@Composable
+private fun RoxSettingToggle(
+    title: String,
+    subtitle: String,
+    checked: Boolean,
+    onCheckedChange: () -> Unit
+) {
+    Row(
+        Modifier.fillMaxWidth().clickable(onClick = onCheckedChange)
+            .padding(horizontal = 16.dp, vertical = 11.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Column(Modifier.weight(1f)) {
+            Text(title, color = Color(0xFFF0F2F5), fontSize = 14.sp)
+            Spacer(Modifier.height(2.dp))
+            Text(subtitle, color = Color(0xFF9EA5AD), fontSize = 10.sp, lineHeight = 13.sp)
+        }
+        Switch(
+            checked = checked,
+            onCheckedChange = { onCheckedChange() }
+        )
+    }
+}
+
+@Composable
+private fun RoxRoundControl(
+    icon: String,
+    label: String,
+    onClick: () -> Unit,
+    active: Boolean = false
+) {
+    Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(5.dp)) {
+        Box(
+            Modifier.size(68.dp).clip(CircleShape)
+                .background(
+                    if (active) Brush.radialGradient(listOf(Color(0xFF795B22), Color(0xFF30220A)))
+                    else Brush.radialGradient(listOf(Color(0xFF454B53), Color(0xFF171A1F)))
+                )
+                .border(1.dp, if (active) Color(0xFFF2C35A) else Color(0xFF727B85), CircleShape)
+                .clickable(onClick = onClick),
+            contentAlignment = Alignment.Center
+        ) {
+            Text(
+                when (icon) {
+                    "mic" -> "♩"
+                    "mic_off" -> "♩̸"
+                    else -> "▣"
+                },
+                color = if (active) Color(0xFFFFD36D) else Color(0xFFE1E6EB),
+                fontSize = 24.sp
+            )
+        }
+        if (label.isNotEmpty()) Text(label, color = Color(0xFF9DA6B0), fontSize = 8.sp, letterSpacing = 1.sp)
+    }
+}
+
+@Composable
+private fun RoxActiveVoiceButton(
+    muted: Boolean,
+    onClick: () -> Unit
+) {
+    Box(
+        Modifier.size(252.dp).clip(CircleShape)
+            .background(Color(0x3A8E969F))
+            .clickable(onClick = onClick),
+        contentAlignment = Alignment.Center
+    ) {
+        Box(
+            Modifier.fillMaxSize(0.76f).clip(CircleShape)
+                .background(Brush.radialGradient(listOf(Color(0xFFAEB6C0).copy(alpha = 0.55f), Color(0xFF4C545D).copy(alpha = 0.45f), Color.Transparent)))
+                .border(1.dp, Color(0xFF8F99A4).copy(alpha = 0.55f), CircleShape),
+            contentAlignment = Alignment.Center
+        ) {
+            Box(
+                Modifier.size(102.dp).clip(CircleShape)
+                    .background(Brush.radialGradient(listOf(Color(0xFF8E98A3), Color(0xFF343C45))))
+                    .border(2.dp, Color(0xFFBFC7D0).copy(alpha = 0.65f), CircleShape),
+                contentAlignment = Alignment.Center
+            ) {
+                Text(if (muted) "♩̸" else "⌁", color = Color(0xFFE7EDF3), fontSize = 38.sp)
+            }
+        }
     }
 }
 
