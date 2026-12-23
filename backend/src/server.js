@@ -393,7 +393,7 @@ app.post("/api/tts", async (req, res) => {
       language_code: languageCode,
       model: process.env.SARVAM_TTS_MODEL || "bulbul:v3",
       speaker: process.env.SARVAM_TTS_SPEAKER || "suhani",
-      pace: 1.0,
+      pace: 1.15,
       pitch: 0.0,
       temperature: 0.7,
       output_audio_codec: "mp3"
@@ -464,6 +464,8 @@ httpServer.on("upgrade", (request, socket, head) => {
       let pendingText = "";
       let firstGeminiTokenMs = null;
       let firstTtsAudioMs = null;
+      let audioChunkCount = 0;
+      let totalAudioBytes = 0;
       let ttsConfigSentAt = null;
       let ttsSocket;
       let finalResolve;
@@ -494,7 +496,7 @@ httpServer.on("upgrade", (request, socket, head) => {
         try {
           const message = String(payload?.message || "").trim();
           if (!message || message.length > 8000) throw new Error("Message must be 1-8000 characters.");
-          const history = Array.isArray(payload?.history) ? payload.history.slice(-10) : [];
+          const history = Array.isArray(payload?.history) ? payload.history.slice(-6) : [];
           const conversation = history
             .filter(item => item && (item.role === "user" || item.role === "model") && typeof item.text === "string" && item.text.trim())
             .map(item => ({ role: item.role, parts: [{ text: item.text.slice(0, 8000) }] }));
@@ -549,7 +551,12 @@ LANGUAGE:
                   firstTtsAudioMs = Date.now() - startedAt;
                   console.log("voice first audio timing", { firstGeminiTokenMs, ttsConfigMs: ttsConfigSentAt === null ? null : Date.now() - ttsConfigSentAt, firstTtsAudioMs });
                 }
-                if (!closed && client.readyState === WebSocket.OPEN) client.send(Buffer.from(packet.data.audio, "base64"), { binary: true });
+                const audioBuffer = Buffer.from(packet.data.audio, "base64");
+                if (audioBuffer.length > 0) {
+                  audioChunkCount += 1;
+                  totalAudioBytes += audioBuffer.length;
+                  if (!closed && client.readyState === WebSocket.OPEN) client.send(audioBuffer, { binary: true });
+                }
               } else if (packet.type === "event" && packet.data?.event_type === "final") {
                 flushesReceived += 1;
                 maybeFinishTts();
@@ -567,7 +574,7 @@ LANGUAGE:
             data: {
               language_code: language,
               speaker: process.env.SARVAM_TTS_SPEAKER || "suhani",
-              pace: Number(process.env.SARVAM_TTS_PACE || 1.0),
+              pace: 1.15,
               pitch: 0.0,
               temperature: 0.7,
               output_audio_codec: "linear16",
@@ -617,7 +624,26 @@ LANGUAGE:
             new Promise((_, reject) => setTimeout(() => reject(new Error("Sarvam TTS stream timed out.")), 45000))
           ]);
           if (finalError) throw finalError;
-          console.log("voice stream timing", { totalMs: Date.now() - startedAt, outputCharacters: fullText.length });
+          if (audioChunkCount === 0 || totalAudioBytes === 0) {
+            console.error("voice stream produced no TTS audio", {
+              outputCharacters: fullText.length,
+              flushesSent,
+              flushesReceived,
+              firstGeminiTokenMs,
+              firstTtsAudioMs
+            });
+            throw new Error("Sarvam finished the voice stream without producing audio.");
+          }
+          console.log("voice stream timing", {
+            totalMs: Date.now() - startedAt,
+            firstGeminiTokenMs,
+            firstTtsAudioMs,
+            audioChunkCount,
+            totalAudioBytes,
+            flushesSent,
+            flushesReceived,
+            outputCharacters: fullText.length
+          });
           sendJson({ event: "done", text: fullText });
           try { ttsSocket.close(1000, "complete"); } catch {}
           if (client.readyState === WebSocket.OPEN) client.close(1000, "complete");
@@ -657,7 +683,7 @@ LANGUAGE:
     const query = new URLSearchParams({
       language_code: "auto", model: "saaras:v4", stream_type: "fast",
       endpointing: "vad", encoding: "linear16", sample_rate: "16000",
-      silence_duration_ms: "500", min_speech_duration_ms: "200", prefix_padding_ms: "250"
+      silence_duration_ms: "400", min_speech_duration_ms: "200", prefix_padding_ms: "250"
     });
     const upstream = new WebSocket(
       "wss://api.sarvam.ai/speech-to-text-realtime/ws?" + query.toString(),
