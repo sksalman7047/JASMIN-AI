@@ -9,6 +9,7 @@ import java.util.Locale
 import android.util.Base64
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -23,6 +24,7 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.PasswordVisualTransformation
@@ -48,6 +50,30 @@ import android.security.keystore.KeyProperties
 private val ProfileCyan = Color(0xFFE2E6EB)
 private val ProfileMuted = Color(0xFFA2A9B1)
 private val ProfilePanel = Color(0xFF24282E)
+@Composable
+private fun RoxProfileGlyph(size: Dp) {
+    Canvas(Modifier.size(size)) {
+        val color = Color(0xFFE5E9ED)
+        val stroke = (size.value / 22f * 1.8f).dp.toPx()
+        drawCircle(
+            color = color,
+            radius = size.minDimension * 0.13f,
+            center = androidx.compose.ui.geometry.Offset(size.width / 2f, size.height * 0.27f),
+            style = Stroke(width = stroke)
+        )
+        val shoulders = androidx.compose.ui.graphics.Path().apply {
+            moveTo(size.width * 0.20f, size.height * 0.88f)
+            cubicTo(size.width * 0.20f, size.height * 0.68f, size.width * 0.34f, size.height * 0.58f, size.width * 0.50f, size.height * 0.58f)
+            cubicTo(size.width * 0.66f, size.height * 0.58f, size.width * 0.80f, size.height * 0.68f, size.width * 0.80f, size.height * 0.88f)
+        }
+        drawPath(
+            shoulders,
+            color,
+            style = Stroke(width = stroke, cap = androidx.compose.ui.graphics.StrokeCap.Round, join = androidx.compose.ui.graphics.StrokeJoin.Round)
+        )
+    }
+}
+
 
 private object JasminKeyVault {
     private const val PREFS = "jasmin_secure_vault"
@@ -390,7 +416,7 @@ internal fun ProfileMemoryScreen(
                 Modifier.size(40.dp).background(Color(0xFF41464D), CircleShape)
                     .border(1.dp, Color(0xFF767E88), CircleShape),
                 contentAlignment = Alignment.Center
-            ) { Text("♙", color = Color(0xFFE5E9ED), fontSize = 21.sp) }
+            ) { RoxProfileGlyph(21.dp) }
             Spacer(Modifier.width(12.dp))
             Column(Modifier.weight(1f)) {
                 Text("Profile & Memory", color = Color(0xFFF0F2F4), fontSize = 17.sp, fontWeight = FontWeight.SemiBold)
@@ -420,7 +446,7 @@ internal fun ProfileMemoryScreen(
                         )
                         .border(1.dp, Color(0xFF959DA6), CircleShape),
                     contentAlignment = Alignment.Center
-                ) { Text("♙", color = Color(0xFFE5E9ED), fontSize = 42.sp) }
+                ) { RoxProfileGlyph(42.dp) }
                 TextButton(onClick = { photoPicker.launch("image/*") }) {
                     Text("Tap to choose profile photo", color = ProfileMuted)
                 }
