@@ -771,6 +771,31 @@ private fun JasminScreen(
                         // it against the assistant's recent spoken text.
                         Log.d("JASMIN_LIVE_ASR", "Speech activity detected; waiting for transcript echo check")
                     }
+                    JasminLiveMicService.EVENT_PARTIAL -> {
+                        val partial = intent.getStringExtra(JasminLiveMicService.EXTRA_TEXT).orEmpty().trim()
+                        if (partial.isNotBlank()) {
+                            partialSpeech = partial
+                            val normalizedPartial = partial.lowercase(Locale.ROOT)
+                                .filter { it.isLetterOrDigit() || it.isWhitespace() }
+                                .replace(Regex("\\s+"), " ").trim()
+                            val recentAssistantText = currentAssistantSpeech.ifBlank {
+                                if (SystemClock.elapsedRealtime() - assistantSpeechFinishedAt <= 4500L) lastAssistantSpeech else ""
+                            }
+                            val assistant = recentAssistantText.lowercase(Locale.ROOT)
+                                .filter { it.isLetterOrDigit() || it.isWhitespace() }
+                                .replace(Regex("\\s+"), " ").trim()
+                            val probableEcho = assistant.isNotBlank() && normalizedPartial.isNotBlank() &&
+                                (assistant.contains(normalizedPartial) || normalizedPartial.contains(assistant) ||
+                                 (normalizedPartial.length >= 18 && assistant.contains(normalizedPartial.take(18))) ||
+                                 (assistant.length >= 24 && normalizedPartial.contains(assistant.take(24))))
+                            if (speaking && busy && !probableEcho && normalizedPartial.length >= 3 && !bargeInDetected) {
+                                bargeInDetected = true
+                                playbackController.stop()
+                                status = "JASMIN STOPPED — LISTENING TO YOU"
+                                Log.i("JASMIN_LIVE_ASR", "Barge-in confirmed from non-echo partial transcript")
+                            }
+                        }
+                    }
                     JasminLiveMicService.EVENT_FINAL -> {
                         val spoken = intent.getStringExtra(JasminLiveMicService.EXTRA_TEXT).orEmpty().trim()
                         if (spoken.isBlank()) return
