@@ -105,7 +105,8 @@ private suspend fun streamVoiceReply(
     history: List<ChatLine>,
     savedMemory: String,
     playbackController: JasminPlaybackController,
-    onText: (String) -> Unit
+    onText: (String) -> Unit,
+    onAudioStarted: () -> Unit
 ): VoiceStreamResult = suspendCancellableCoroutine { continuation ->
     val baseUrl = BuildConfig.JASMIN_API_BASE_URL.trimEnd('/')
         .replaceFirst("https://", "wss://")
@@ -147,6 +148,7 @@ private suspend fun streamVoiceReply(
     val interrupted = AtomicBoolean(false)
     val textBuffer = StringBuilder()
     val totalBytes = java.util.concurrent.atomic.AtomicLong(0L)
+    val audioStarted = AtomicBoolean(false)
     val mainHandler = android.os.Handler(android.os.Looper.getMainLooper())
     var finalText = ""
     var streamError: String? = null
@@ -258,6 +260,9 @@ private suspend fun streamVoiceReply(
             if (completed.get() || interrupted.get()) return
             val pcm = bytes.toByteArray()
             if (pcm.isNotEmpty()) {
+                if (audioStarted.compareAndSet(false, true)) {
+                    mainHandler.post { onAudioStarted() }
+                }
                 var offset = 0
                 var writeFailed = false
                 while (offset < pcm.size && !completed.get() && !interrupted.get()) {
@@ -864,20 +869,24 @@ private fun JasminScreen(
                 }
 
                 else -> if (voiceEnabled) {
+                    status = "JASMIN IS THINKING"
+                    jasminState = JasminState.THINKING
+                    speaking = false
                     val result = streamVoiceReply(
                         message,
                         conversationHistory.dropLast(1),
                         savedMemory,
-                        playbackController
-                    ) { partial ->
-                        currentAssistantSpeech = partial
-                        lastAssistantSpeech = partial
-                        if (partial.isNotBlank()) {
+                        playbackController,
+                        onText = { partial ->
+                            currentAssistantSpeech = partial
+                            lastAssistantSpeech = partial
+                        },
+                        onAudioStarted = {
                             speaking = true
                             status = "JASMIN IS SPEAKING"
                             jasminState = JasminState.SPEAKING
                         }
-                    }
+                    )
                     if (result.error != null && result.error != "__INTERRUPTED__" && result.text.isBlank()) {
                         Log.w("JASMIN_STREAM_TTS", "Live voice stream unavailable; using standard chat/TTS fallback: " + result.error)
                         currentAssistantSpeech = ""
