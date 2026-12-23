@@ -915,13 +915,13 @@ private fun JasminScreen(
                         Log.w("JASMIN_STREAM_TTS", "Live voice stream unavailable; using standard chat/TTS fallback: " + result.error)
                         currentAssistantSpeech = ""
                         speaking = false
-                        chatRequest(message, conversationHistory.dropLast(1), savedMemory)
+                        chatRequest(message, conversationHistory.dropLast(1), savedMemory, geminiApiKey)
                     } else {
                         streamedVoiceUsed = true
                         streamedVoiceResult = result
                         result.text
                     }
-                } else chatRequest(message, conversationHistory.dropLast(1), savedMemory)
+                } else chatRequest(message, conversationHistory.dropLast(1), savedMemory, geminiApiKey)
             }
 
             conversationHistory.add(ChatLine(false, answer))
