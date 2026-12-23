@@ -3,6 +3,8 @@ package com.jasminai.app
 import android.Manifest
 import android.content.Context
 import android.content.pm.PackageManager
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import android.graphics.Matrix
 import android.graphics.SurfaceTexture
 import android.hardware.camera2.CameraCaptureSession
@@ -37,10 +39,14 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.content.ContextCompat
 import kotlin.math.abs
+import java.io.ByteArrayOutputStream
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 
 @Composable
 internal fun JasminCameraScreen(
-    onClose: () -> Unit
+    onClose: () -> Unit,
+    onAnalyze: (ByteArray) -> Unit
 ) {
     val context = LocalContext.current
     var cameraPermission by remember {
@@ -53,6 +59,9 @@ internal fun JasminCameraScreen(
     }
     var useFrontCamera by remember { mutableStateOf(false) }
     var pickedImage by remember { mutableStateOf<android.net.Uri?>(null) }
+    var previewView by remember { mutableStateOf<TextureView?>(null) }
+    var captureStatus by remember { mutableStateOf("ক্যামেরা প্রস্তুত") }
+    var analysisStarted by remember { mutableStateOf(false) }
 
     val cameraPermissionLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestPermission()
@@ -66,11 +75,33 @@ internal fun JasminCameraScreen(
         if (!cameraPermission) cameraPermissionLauncher.launch(Manifest.permission.CAMERA)
     }
 
+    LaunchedEffect(pickedImage) {
+        val uri = pickedImage ?: return@LaunchedEffect
+        if (analysisStarted) return@LaunchedEffect
+        analysisStarted = true
+        captureStatus = "ছবি প্রস্তুত করা হচ্ছে..."
+        val bytes = withContext(Dispatchers.IO) {
+            try {
+                context.contentResolver.openInputStream(uri)?.use { stream ->
+                    BitmapFactory.decodeStream(stream)?.let { compressForVision(it) }
+                }
+            } catch (_: Exception) { null }
+        }
+        if (bytes != null) {
+            captureStatus = "ছবি AI-তে পাঠানো হচ্ছে..."
+            onAnalyze(bytes)
+        } else {
+            captureStatus = "ছবিটি খোলা যায়নি। আবার নির্বাচন করো।"
+            analysisStarted = false
+        }
+    }
+
     Box(Modifier.fillMaxSize().background(Color.Black)) {
         if (cameraPermission) {
             JasminCameraPreview(
                 useFrontCamera = useFrontCamera,
-                modifier = Modifier.fillMaxSize()
+                modifier = Modifier.fillMaxSize(),
+                onPreviewReady = { previewView = it }
             )
         } else {
             Column(
@@ -102,8 +133,16 @@ internal fun JasminCameraScreen(
         Row(
             Modifier.fillMaxWidth().align(Alignment.TopStart)
                 .padding(start = 18.dp, top = 20.dp, end = 18.dp),
+            horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically
         ) {
+            Text(
+                "✕", color = Color.White, fontSize = 25.sp,
+                modifier = Modifier.clip(CircleShape)
+                    .background(Color(0xD91B1D21))
+                    .clickable(onClick = onClose)
+                    .padding(horizontal = 14.dp, vertical = 8.dp)
+            )
             Row(
                 Modifier.clip(RoundedCornerShape(22.dp))
                     .background(Color(0xD91B1D21))
@@ -113,9 +152,12 @@ internal fun JasminCameraScreen(
             ) {
                 Box(Modifier.size(7.dp).clip(CircleShape).background(Color(0xFFBFC8D1)))
                 Spacer(Modifier.width(9.dp))
-                Text("Jasmin is watching", color = Color.White, fontSize = 13.sp)
+                Text("Jasmin Vision", color = Color.White, fontSize = 13.sp)
             }
         }
+
+        Text(captureStatus, color = Color.White, fontSize = 12.sp,
+            modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = 112.dp))
 
         Row(
             Modifier.align(Alignment.BottomCenter).fillMaxWidth()
@@ -124,18 +166,46 @@ internal fun JasminCameraScreen(
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically
         ) {
-            CameraRoundButton("▧") { galleryLauncher.launch("image/*") }
+            CameraRoundButton("▧") {
+                analysisStarted = false
+                galleryLauncher.launch("image/*")
+            }
             Box(
                 Modifier.size(76.dp).clip(CircleShape)
                     .background(Color(0xFFE11D32))
                     .border(2.dp, Color(0xFFFF8B96), CircleShape)
-                    .clickable(onClick = onClose),
+                    .clickable {
+                        val bytes = previewView?.bitmap?.let { compressForVision(it) }
+                        if (bytes != null) {
+                            analysisStarted = true
+                            captureStatus = "ছবি AI-তে পাঠানো হচ্ছে..."
+                            onAnalyze(bytes)
+                        } else captureStatus = "ক্যামেরা থেকে ছবি নেওয়া যায়নি।"
+                    },
                 contentAlignment = Alignment.Center
             ) {
-                Text("×", color = Color.White, fontSize = 42.sp)
+                Box(Modifier.size(27.dp).clip(CircleShape).background(Color.White))
             }
-            CameraRoundButton("⟳") { useFrontCamera = !useFrontCamera }
+            CameraRoundButton("⟳") {
+                analysisStarted = false
+                pickedImage = null
+                useFrontCamera = !useFrontCamera
+            }
         }
+    }
+}
+
+private fun compressForVision(source: Bitmap): ByteArray {
+    val maxDimension = 1280
+    val scale = minOf(1f, maxDimension.toFloat() / maxOf(source.width, source.height))
+    val bitmap = if (scale < 1f) Bitmap.createScaledBitmap(
+        source, (source.width * scale).toInt().coerceAtLeast(1),
+        (source.height * scale).toInt().coerceAtLeast(1), true
+    ) else source
+    return ByteArrayOutputStream().use { output ->
+        bitmap.compress(Bitmap.CompressFormat.JPEG, 82, output)
+        if (bitmap !== source) bitmap.recycle()
+        output.toByteArray()
     }
 }
 
@@ -158,7 +228,8 @@ private fun CameraRoundButton(
 @Composable
 private fun JasminCameraPreview(
     useFrontCamera: Boolean,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    onPreviewReady: (TextureView?) -> Unit
 ) {
     val context = LocalContext.current
     var textureView by remember { mutableStateOf<TextureView?>(null) }
@@ -166,9 +237,9 @@ private fun JasminCameraPreview(
     AndroidView(
         modifier = modifier.background(Color.Black),
         factory = { ctx ->
-            TextureView(ctx).also { textureView = it }
+            TextureView(ctx).also { textureView = it; onPreviewReady(it) }
         },
-        update = { textureView = it }
+        update = { textureView = it; onPreviewReady(it) }
     )
 
     DisposableEffect(textureView, useFrontCamera) {
