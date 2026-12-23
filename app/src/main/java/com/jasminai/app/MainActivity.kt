@@ -1337,7 +1337,8 @@ private fun JasminScreen(
                         voiceEnabled = voiceEnabled,
                         onVoiceToggle = { voiceEnabled = !voiceEnabled },
                         status = status,
-                        onMemorySaved = { savedMemory = it }
+                        onMemorySaved = { savedMemory = it },
+                        onClose = { selectedTab = "Home" }
                     )
 
                     "Permissions" -> PermissionDashboard()
@@ -2472,13 +2473,15 @@ private fun ProfileScreen(
     voiceEnabled: Boolean,
     onVoiceToggle: () -> Unit,
     status: String,
-    onMemorySaved: (String) -> Unit
+    onMemorySaved: (String) -> Unit,
+    onClose: () -> Unit
 ) {
     ProfileMemoryScreen(
         voiceEnabled = voiceEnabled,
         onVoiceToggle = onVoiceToggle,
         status = status,
-        onMemorySaved = onMemorySaved
+        onMemorySaved = onMemorySaved,
+        onClose = onClose
     )
 }
 
