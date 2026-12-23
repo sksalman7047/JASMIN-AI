@@ -425,8 +425,8 @@ httpServer.on("upgrade", (request, socket, head) => {
       let pendingText = "";
       let ttsSocket;
       let finalResolve;
-      let finalReject;
-      const finalEvent = new Promise((resolve, reject) => { finalResolve = resolve; finalReject = reject; });
+      let finalError = null;
+      const finalEvent = new Promise(resolve => { finalResolve = resolve; });
       const sendJson = value => {
         if (!closed && client.readyState === WebSocket.OPEN) client.send(JSON.stringify(value));
       };
@@ -454,6 +454,10 @@ httpServer.on("upgrade", (request, socket, head) => {
             ttsSocket.once("open", () => { clearTimeout(timer); resolve(); });
             ttsSocket.once("error", error => { clearTimeout(timer); reject(error); });
           });
+          ttsSocket.on("error", error => {
+            finalError = error;
+            finalResolve();
+          });
           ttsSocket.on("message", data => {
             try {
               const packet = JSON.parse(data.toString());
@@ -462,7 +466,8 @@ httpServer.on("upgrade", (request, socket, head) => {
               } else if (packet.type === "event" && packet.data?.event_type === "final") {
                 finalResolve();
               } else if (packet.type === "error") {
-                finalReject(new Error(packet.data?.message || "Sarvam TTS stream failed."));
+                finalError = new Error(packet.data?.message || "Sarvam TTS stream failed.");
+                finalResolve();
               }
             } catch (error) { console.error("TTS packet error:", error.message); }
           });
@@ -478,7 +483,7 @@ httpServer.on("upgrade", (request, socket, head) => {
               output_audio_codec: "linear16",
               speech_sample_rate: 22050,
               min_buffer_size: 30,
-              max_chunk_length: 150
+              max_chunk_length: 100
             }
           }));
 
@@ -508,7 +513,7 @@ httpServer.on("upgrade", (request, socket, head) => {
               pendingText = pendingText.slice(end);
               boundary.lastIndex = 0;
             }
-            if (pendingText.length >= 150) {
+            if (pendingText.length >= 50) {
               sendTtsText(pendingText);
               pendingText = "";
             }
@@ -520,6 +525,7 @@ httpServer.on("upgrade", (request, socket, head) => {
             finalEvent,
             new Promise((_, reject) => setTimeout(() => reject(new Error("Sarvam TTS stream timed out.")), 45000))
           ]);
+          if (finalError) throw finalError;
           console.log("voice stream timing", { totalMs: Date.now() - startedAt, outputCharacters: fullText.length });
           sendJson({ event: "done", text: fullText });
           try { ttsSocket.close(1000, "complete"); } catch {}
