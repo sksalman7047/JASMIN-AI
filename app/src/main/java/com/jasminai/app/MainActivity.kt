@@ -296,8 +296,13 @@ private suspend fun streamVoiceReply(
         override fun onClosed(webSocket: okhttp3.WebSocket, code: Int, reason: String) {
             if (!completed.get()) {
                 val resultText = finalText.ifBlank { textBuffer.toString() }
-                val error = streamError ?: if (code == 1000) null else "Voice stream closed (" + code + "): " + reason
-                finish(VoiceStreamResult(resultText, error), code == 1000)
+                val hasAudio = audioStarted.get() && totalBytes.get() > 0L
+                val error = streamError ?: when {
+                    code != 1000 -> "Voice stream closed (" + code + "): " + reason
+                    !hasAudio -> "Voice stream completed without audio; switching to fallback voice."
+                    else -> null
+                }
+                finish(VoiceStreamResult(resultText, error), code == 1000 && hasAudio)
             }
         }
     })
@@ -911,11 +916,12 @@ private fun JasminScreen(
                             jasminState = JasminState.SPEAKING
                         }
                     )
-                    if (result.error != null && result.error != "__INTERRUPTED__" && result.text.isBlank()) {
-                        Log.w("JASMIN_STREAM_TTS", "Live voice stream unavailable; using standard chat/TTS fallback: " + result.error)
+                    if (result.error != null && result.error != "__INTERRUPTED__") {
+                        Log.w("JASMIN_STREAM_TTS", "Live voice stream unavailable; using fallback voice: " + result.error)
                         currentAssistantSpeech = ""
                         speaking = false
-                        chatRequest(message, conversationHistory.dropLast(1), savedMemory, geminiApiKey)
+                        if (result.text.isNotBlank()) result.text
+                        else chatRequest(message, conversationHistory.dropLast(1), savedMemory, geminiApiKey)
                     } else {
                         streamedVoiceUsed = true
                         streamedVoiceResult = result
