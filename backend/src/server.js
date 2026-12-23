@@ -101,7 +101,7 @@ app.post("/api/vision", async (req, res) => {
       return res.status(400).json({ error: "A valid image under 4.5 MB is required." });
     }
 
-    const cleanBase64 = imageBase64.replace(/^data:image\\/jpeg;base64,/, "");
+    const cleanBase64 = imageBase64;
     if (!/^[A-Za-z0-9+/]+={0,2}$/.test(cleanBase64)) {
       return res.status(400).json({ error: "Image data is not valid base64." });
     }
