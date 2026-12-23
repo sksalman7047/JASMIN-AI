@@ -852,7 +852,6 @@ private fun JasminScreen(
                 }
 
                 else -> if (voiceEnabled) {
-                    streamedVoiceUsed = true
                     val result = streamVoiceReply(
                         message,
                         conversationHistory.dropLast(1),
@@ -867,11 +866,15 @@ private fun JasminScreen(
                             jasminState = JasminState.SPEAKING
                         }
                     }
-                    streamedVoiceResult = result
-                    when {
-                        result.error == "__INTERRUPTED__" -> result.text
-                        result.error != null -> "Connection error: " + result.error
-                        else -> result.text
+                    if (result.error != null && result.error != "__INTERRUPTED__" && result.text.isBlank()) {
+                        Log.w("JASMIN_STREAM_TTS", "Live voice stream unavailable; using standard chat/TTS fallback: " + result.error)
+                        currentAssistantSpeech = ""
+                        speaking = false
+                        chatRequest(message, conversationHistory.dropLast(1), savedMemory)
+                    } else {
+                        streamedVoiceUsed = true
+                        streamedVoiceResult = result
+                        result.text
                     }
                 } else chatRequest(message, conversationHistory.dropLast(1), savedMemory)
             }
