@@ -406,11 +406,150 @@ app.post("/api/tts", async (req, res) => {
 
 const httpServer = createServer(app);
 const realtimeSttServer = new WebSocketServer({ noServer: true });
+const voiceStreamServer = new WebSocketServer({ noServer: true });
 
 httpServer.on("upgrade", (request, socket, head) => {
   let pathname = "";
   try { pathname = new URL(request.url || "/", "http://localhost").pathname; }
   catch { socket.destroy(); return; }
+  if (pathname === "/api/voice-stream") {
+    if (!process.env.SARVAM_API_KEY || !ai) {
+      socket.write("HTTP/1.1 503 Service Unavailable\r\n\r\n");
+      socket.destroy();
+      return;
+    }
+    voiceStreamServer.handleUpgrade(request, socket, head, (client) => {
+      let closed = false;
+      let started = false;
+      let fullText = "";
+      let pendingText = "";
+      let ttsSocket;
+      let finalResolve;
+      let finalReject;
+      const finalEvent = new Promise((resolve, reject) => { finalResolve = resolve; finalReject = reject; });
+      const sendJson = value => {
+        if (!closed && client.readyState === WebSocket.OPEN) client.send(JSON.stringify(value));
+      };
+      const sendTtsText = text => {
+        const clean = text.trim();
+        if (clean && ttsSocket?.readyState === WebSocket.OPEN) {
+          ttsSocket.send(JSON.stringify({ type: "text", data: { text: clean } }));
+        }
+      };
+      const runVoice = async payload => {
+        try {
+          const message = String(payload?.message || "").trim();
+          if (!message || message.length > 8000) throw new Error("Message must be 1-8000 characters.");
+          const history = Array.isArray(payload?.history) ? payload.history.slice(-10) : [];
+          const conversation = history
+            .filter(item => item && (item.role === "user" || item.role === "model") && typeof item.text === "string" && item.text.trim())
+            .map(item => ({ role: item.role, parts: [{ text: item.text.slice(0, 8000) }] }));
+          conversation.push({ role: "user", parts: [{ text: message }] });
+
+          const ttsModel = process.env.SARVAM_TTS_MODEL || "bulbul:v3";
+          const ttsUrl = "wss://api.sarvam.ai/text-to-speech/ws?model=" + encodeURIComponent(ttsModel) + "&send_completion_event=true";
+          ttsSocket = new WebSocket(ttsUrl, { headers: { "api-subscription-key": process.env.SARVAM_API_KEY } });
+          await new Promise((resolve, reject) => {
+            const timer = setTimeout(() => reject(new Error("Sarvam TTS connection timed out.")), 12000);
+            ttsSocket.once("open", () => { clearTimeout(timer); resolve(); });
+            ttsSocket.once("error", error => { clearTimeout(timer); reject(error); });
+          });
+          ttsSocket.on("message", data => {
+            try {
+              const packet = JSON.parse(data.toString());
+              if (packet.type === "audio" && packet.data?.audio) {
+                if (!closed && client.readyState === WebSocket.OPEN) client.send(Buffer.from(packet.data.audio, "base64"), { binary: true });
+              } else if (packet.type === "event" && packet.data?.event_type === "final") {
+                finalResolve();
+              } else if (packet.type === "error") {
+                finalReject(new Error(packet.data?.message || "Sarvam TTS stream failed."));
+              }
+            } catch (error) { console.error("TTS packet error:", error.message); }
+          });
+          const language = /[\u0980-\u09FF]/.test(message) ? "bn-IN" : /[\u0900-\u097F]/.test(message) ? "hi-IN" : "en-IN";
+          ttsSocket.send(JSON.stringify({
+            type: "config",
+            data: {
+              language_code: language,
+              speaker: process.env.SARVAM_TTS_SPEAKER || "suhani",
+              pace: Number(process.env.SARVAM_TTS_PACE || 1.0),
+              pitch: 0.0,
+              temperature: 0.7,
+              output_audio_codec: "linear16",
+              speech_sample_rate: 22050,
+              min_buffer_size: 30,
+              max_chunk_length: 150
+            }
+          }));
+
+          const startedAt = Date.now();
+          const responseStream = await ai.models.generateContentStream({
+            model: process.env.GEMINI_MODEL || "gemini-3.5-flash-lite",
+            contents: conversation,
+            config: {
+              maxOutputTokens: 128,
+              thinkingConfig: { thinkingLevel: "MINIMAL" },
+              systemInstruction: "You are Jasmin AI, a helpful multilingual AI assistant. Your creator is Salman. If asked who created you, answer: আমাকে Salman তৈরি করেছে। আমি Salman-এর তৈরি Jasmin AI। Reply in the user's language. Support Bengali, Hindi and English. Be friendly, natural, concise. Do not invent personal memories or facts."
+            }
+          });
+
+          for await (const chunk of responseStream) {
+            if (closed) break;
+            const text = chunk.text || "";
+            if (!text) continue;
+            fullText += text;
+            pendingText += text;
+            sendJson({ event: "text", text });
+            const boundary = /[.!?।!?]+(?:[”"'’)]*)\s+|\n+/g;
+            let match;
+            while ((match = boundary.exec(pendingText)) !== null) {
+              const end = match.index + match[0].length;
+              sendTtsText(pendingText.slice(0, end));
+              pendingText = pendingText.slice(end);
+              boundary.lastIndex = 0;
+            }
+            if (pendingText.length >= 150) {
+              sendTtsText(pendingText);
+              pendingText = "";
+            }
+          }
+          if (closed) return;
+          if (pendingText.trim()) sendTtsText(pendingText);
+          ttsSocket.send(JSON.stringify({ type: "flush" }));
+          await Promise.race([
+            finalEvent,
+            new Promise((_, reject) => setTimeout(() => reject(new Error("Sarvam TTS stream timed out.")), 45000))
+          ]);
+          console.log("voice stream timing", { totalMs: Date.now() - startedAt, outputCharacters: fullText.length });
+          sendJson({ event: "done", text: fullText });
+          try { ttsSocket.close(1000, "complete"); } catch {}
+          if (client.readyState === WebSocket.OPEN) client.close(1000, "complete");
+        } catch (error) {
+          sendJson({ event: "error", message: error?.message || "Voice stream failed." });
+          try { ttsSocket?.close(1011, "error"); } catch {}
+          if (client.readyState === WebSocket.OPEN) client.close(1011, "error");
+        }
+      };
+      client.on("message", (data, isBinary) => {
+        if (isBinary || closed) return;
+        try {
+          const payload = JSON.parse(data.toString());
+          if (payload.event === "start" && !started) {
+            started = true;
+            runVoice(payload);
+          } else if (payload.event === "cancel") {
+            closed = true;
+            try { ttsSocket?.close(1000, "interrupted"); } catch {}
+            try { client.close(1000, "interrupted"); } catch {}
+          }
+        } catch { sendJson({ event: "error", message: "Invalid voice stream request." }); }
+      });
+      client.on("close", () => { closed = true; try { ttsSocket?.close(1000, "client disconnected"); } catch {} });
+      client.on("error", () => { closed = true; try { ttsSocket?.close(1011, "client error"); } catch {} });
+    });
+    return;
+  }
+
   if (pathname !== "/api/stt-realtime") { socket.destroy(); return; }
   if (!process.env.SARVAM_API_KEY) {
     socket.write("HTTP/1.1 503 Service Unavailable\r\n\r\n");
