@@ -36,7 +36,7 @@ class JasminLiveMicService : Service() {
     }
 
     private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
-    @Volatile private var engine: BengaliLiveSpeechEngine? = null
+    @Volatile private var engine: GoogleSpeechRecognitionEngine? = null
     @Volatile private var muted = false
     @Volatile private var userRequestedStop = false
     @Volatile private var reconnecting = false
