@@ -100,7 +100,7 @@ class OfflineWhisperRecognitionEngine(
             if (audio.recordingState != AudioRecord.RECORDSTATE_RECORDING) {
                 throw IllegalStateException("Microphone did not enter recording state")
             }
-            onStatus(if (aecEnabled) "LISTENING... (ECHO CANCELLATION ON)" else "LISTENING... (DEVICE AEC UNAVAILABLE)")
+            Log.i(TAG, "Microphone ready; AEC enabled=$aecEnabled, NS enabled=${noiseSuppressor?.enabled == true}")\n            onStatus("LISTENING...")
             captureJob = scope.launch {
                 try { captureLoop(audio) }
                 finally {
@@ -243,7 +243,7 @@ class OfflineWhisperRecognitionEngine(
                     } finally {
                         wav.delete()
                     }
-                    onStatus(if (aecEnabled) "LISTENING... (ECHO CANCELLATION ON)" else "LISTENING... (DEVICE AEC UNAVAILABLE)")
+                    onStatus("LISTENING...")
                 }
             }
         } catch (e: CancellationException) {
