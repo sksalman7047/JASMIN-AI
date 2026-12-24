@@ -57,9 +57,11 @@ class OfflineWhisperRecognitionEngine(
 
     private val appContext = context.applicationContext
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
-    private val utteranceChannel = Channel<ByteArray>(capacity = 1)
+    private data class CapturedUtterance(val pcm: ByteArray, val muteGeneration: Long)
+    private val utteranceChannel = Channel<CapturedUtterance>(capacity = 1)
     private val running = AtomicBoolean(false)
     @Volatile private var muted = false
+    @Volatile private var muteGeneration = 0L
     @Volatile private var recorder: AudioRecord? = null
     @Volatile private var echoCanceler: AcousticEchoCanceler? = null
     @Volatile private var noiseSuppressor: NoiseSuppressor? = null
@@ -188,6 +190,7 @@ class OfflineWhisperRecognitionEngine(
     private suspend fun captureLoop(audio: AudioRecord) {
         val frame = ShortArray(320) // 20 ms at 16 kHz
         var utterance: ByteArrayOutputStream? = null
+        var utteranceGeneration = muteGeneration
         var speechStartedAt = 0L
         var lastVoiceAt = 0L
         var noiseFloor = 180.0
@@ -210,7 +213,12 @@ class OfflineWhisperRecognitionEngine(
                     continue
                 }
                 consecutiveReadErrors = 0
-                if (muted) continue
+                if (muted) {
+                    // Discard any partial utterance recorded before TTS mute.
+                    utterance = null
+                    speechFrames = 0
+                    continue
+                }
                 var sum = 0.0
                 for (i in 0 until count) {
                     val sample = frame[i].toDouble()
@@ -230,6 +238,7 @@ class OfflineWhisperRecognitionEngine(
                     speechFrames++
                     if (speechFrames < 3) continue
                     utterance = ByteArrayOutputStream()
+                    utteranceGeneration = muteGeneration
                     speechStartedAt = now - 40L
                     lastVoiceAt = now
                     Log.i(TAG, "VAD speech onset; AEC enabled=$aecEnabled, rms=$rms")
@@ -252,7 +261,9 @@ class OfflineWhisperRecognitionEngine(
                     utterance = null
                     speechFrames = 0
                     Log.i(TAG, "Utterance captured: durationMs=$duration, bytes=${completedPcm.size}")
-                    if (!utteranceChannel.trySend(completedPcm).isSuccess) {
+                    if (utteranceGeneration != muteGeneration || muted) {
+                        Log.d(TAG, "Discarded utterance spanning a microphone mute transition")
+                    } else if (!utteranceChannel.trySend(CapturedUtterance(completedPcm, utteranceGeneration)).isSuccess) {
                         Log.w(TAG, "Utterance queue full; transcription worker is behind")
                         onStatus("VOICE PROCESSOR BUSY - PLEASE SPEAK AGAIN")
                     } else {
@@ -271,7 +282,8 @@ class OfflineWhisperRecognitionEngine(
     }
 
     private suspend fun transcriptionLoop() {
-        for (pcm in utteranceChannel) {
+        for (captured in utteranceChannel) {
+            val pcm = captured.pcm
             val now = android.os.SystemClock.elapsedRealtime()
             val wav = File(appContext.cacheDir, "jasmin-utterance-$now.wav")
             var finalDelivered = false
@@ -291,9 +303,11 @@ class OfflineWhisperRecognitionEngine(
                 Log.i(TAG, "Whisper transcription took ${elapsed} ms")
                 val text = result.text.trim()
                 Log.i(TAG, "Whisper result: chars=${text.length}, elapsedMs=$elapsed")
-                if (text.isNotBlank()) {
+                if (text.isNotBlank() && !muted && captured.muteGeneration == muteGeneration) {
                     finalDelivered = true
                     onFinal(text)
+                } else if (text.isNotBlank()) {
+                    Log.i(TAG, "Discarded stale transcription after voice-output mute transition")
                 } else {
                     onStatus("VOICE NOT CLEAR — PLEASE TRY AGAIN")
                 }
@@ -306,7 +320,7 @@ class OfflineWhisperRecognitionEngine(
                 wav.delete()
                 // Do not broadcast LISTENING after a valid transcript: MainActivity may
                 // already be handling it and showing THINKING or SPEAKING.
-                if (running.get() && !finalDelivered) onStatus("LISTENING...")
+                if (running.get() && !finalDelivered && !muted) onStatus("LISTENING...")
             }
         }
     }
@@ -332,6 +346,7 @@ class OfflineWhisperRecognitionEngine(
     }
 
     fun setMuted(value: Boolean) {
+        if (muted != value) muteGeneration++
         muted = value
         onStatus(if (value) "MICROPHONE MUTED" else "LISTENING...")
     }
