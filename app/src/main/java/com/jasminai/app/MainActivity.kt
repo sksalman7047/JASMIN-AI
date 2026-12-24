@@ -648,8 +648,6 @@ private fun JasminScreen(
             val normalizedDigits = message.map { ch -> when (ch) { '০' -> '0'; '১' -> '1'; '২' -> '2'; '৩' -> '3'; '৪' -> '4'; '৫' -> '5'; '৬' -> '6'; '৭' -> '7'; '৮' -> '8'; '৯' -> '9'; else -> ch } }.joinToString("")
             val alarmMatch = Regex("""(?:set an alarm|set alarm|alarm|অ্যালার্ম|এলার্ম)\s*(?:for|at|দাও|দিয়ে দাও)?\s*(\d{1,2})(?::(\d{2}))?\s*(am|pm)?""", RegexOption.IGNORE_CASE).find(normalizedDigits)
 
-            var streamedVoiceUsed = false
-            var streamedVoiceResult: VoiceStreamResult? = null
             val answer = when {
                 callMatch != null && !callAssistantEnabled -> "Call Assistant বন্ধ আছে। Three dots থেকে এটি চালু করো।"
 
@@ -897,57 +895,14 @@ private fun JasminScreen(
                     if (JasminNotificationListenerService.performMediaAction(context, "previous")) "Went to the previous track." else "No active media session was available."
                 }
 
-                else -> if (voiceEnabled && geminiTtsBlockedUntil <= System.currentTimeMillis()) {
-                    status = "JASMIN IS THINKING"
-                    jasminState = JasminState.THINKING
-                    speaking = false
-                    val result = try { withTimeout(40_000L) { streamVoiceReply(
-                        message,
-                        conversationHistory.dropLast(1),
-                        savedMemory,
-                        geminiApiKey,
-                        playbackController,
-                        onText = { partial ->
-                            currentAssistantSpeech = partial
-                            lastAssistantSpeech = partial
-                        },
-                        onAudioStarted = {
-                            speaking = true
-                            if (!micWasMutedBeforeReply) {
-                                microphoneMuted = true
-                                setLiveMicMuted(context, true)
-                            }
-                            status = "JASMIN IS SPEAKING"
-                            jasminState = JasminState.SPEAKING
-                        }
-                    ) } } catch (e: kotlinx.coroutines.TimeoutCancellationException) {
-                        VoiceStreamResult("", "Voice response timed out after 40 seconds.")
-                    }
-                    if (result.error != null && result.error != "__INTERRUPTED__") {
-                        Log.w("JASMIN_STREAM_TTS", "Live voice stream unavailable; using Android local TTS: " + result.error)
-                        val normalizedError = result.error.lowercase(Locale.ROOT)
-                        val blockedUntil = when {
-                            normalizedError.contains("429") || normalizedError.contains("rate limit") || normalizedError.contains("quota") ->
-                                System.currentTimeMillis() + 24L * 60L * 60L * 1000L
-                            normalizedError.contains("503") || normalizedError.contains("unavailable") || normalizedError.contains("high demand") ->
-                                System.currentTimeMillis() + 10L * 60L * 1000L
-                            else -> geminiTtsBlockedUntil
-                        }
-                        if (blockedUntil > geminiTtsBlockedUntil) {
-                            geminiTtsBlockedUntil = blockedUntil
-                            context.getSharedPreferences("jasmin_voice_diag", Context.MODE_PRIVATE)
-                                .edit().putLong(GEMINI_TTS_BLOCK_PREF, blockedUntil).apply()
-                        }
-                        currentAssistantSpeech = ""
+                else -> {
+                    if (voiceEnabled) {
+                        status = "JASMIN IS THINKING"
+                        jasminState = JasminState.THINKING
                         speaking = false
-                        if (result.text.isNotBlank()) result.text
-                        else chatRequest(message, conversationHistory.dropLast(1), savedMemory, geminiApiKey)
-                    } else {
-                        streamedVoiceUsed = true
-                        streamedVoiceResult = result
-                        result.text
                     }
-                } else chatRequest(message, conversationHistory.dropLast(1), savedMemory, geminiApiKey)
+                    chatRequest(message, conversationHistory.dropLast(1), savedMemory, geminiApiKey)
+                }
             }
 
             conversationHistory.add(ChatLine(false, answer))
@@ -976,11 +931,8 @@ private fun JasminScreen(
                     microphoneMuted = true
                     setLiveMicMuted(context, true)
                 }
-                val error = if (streamedVoiceUsed) {
-                    streamedVoiceResult?.error
-                } else {
-                    speakRequest(context, answer, playbackController)
-                }
+                // Sarah is the only voice output; never fall back to Android TTS.
+                val error = speakRequest(context, answer, playbackController)
                 Log.i("JASMIN_TIMING", "TTS playback finished after ${SystemClock.elapsedRealtime() - ttsStartedAt}ms")
 
                 speaking = false
@@ -3389,130 +3341,111 @@ private suspend fun visionRequest(imageBytes: ByteArray, question: String, gemin
         }
     }
 
-// On-device Android TTS fallback. It does not consume Gemini/Sarvam API quota.
+// FISH AUDIO SARAH TEXT TO SPEECH
+
 private suspend fun speakRequest(
     context: Context,
     text: String,
     playbackController: JasminPlaybackController? = null
-): String? = kotlinx.coroutines.suspendCancellableCoroutine { continuation ->
-    val mainHandler = android.os.Handler(android.os.Looper.getMainLooper())
-    val utteranceId = "jasmin-${UUID.randomUUID()}"
-    val completed = AtomicBoolean(false)
-    var speech: TextToSpeech? = null
+): String? {
+    val audioFile = try {
+        withContext(Dispatchers.IO) {
+            var connection: HttpURLConnection? = null
+            try {
+                val url = URL(
+                    "${BuildConfig.JASMIN_API_BASE_URL.trimEnd('/')}/api/tts"
+                )
+                val conn = url.openConnection() as HttpURLConnection
+                connection = conn
+                conn.requestMethod = "POST"
+                conn.connectTimeout = 20000
+                conn.readTimeout = 60000
+                conn.doOutput = true
+                conn.setRequestProperty("Content-Type", "application/json")
 
-    fun finish(result: String?) {
-        if (!completed.compareAndSet(false, true)) return
-        playbackController?.interruptPlayback = null
-        playbackController?.streamStop = null
-        try { speech?.stop() } catch (_: Exception) {}
-        try { speech?.shutdown() } catch (_: Exception) {}
-        speech = null
-        if (continuation.isActive) continuation.resume(result)
-    }
+                val payload = org.json.JSONObject()
+                    .put("text", text)
+                    .toString()
+                    .toByteArray(Charsets.UTF_8)
 
-    try {
-        speech = TextToSpeech(context.applicationContext) { initStatus ->
-            val engine = speech
-            if (completed.get() || engine == null) return@TextToSpeech
-            if (initStatus != TextToSpeech.SUCCESS) {
-                finish("Android on-device voice engine could not initialize.")
-                return@TextToSpeech
-            }
+                conn.outputStream.use { it.write(payload) }
 
-            val targetLocale = when {
-                Regex("[\\u0980-\\u09FF]").containsMatchIn(text) -> Locale("bn", "IN")
-                Regex("[\\u0900-\\u097F]").containsMatchIn(text) -> Locale("hi", "IN")
-                else -> Locale("en", "IN")
-            }
-            var languageResult = engine.setLanguage(targetLocale)
-            if (languageResult == TextToSpeech.LANG_MISSING_DATA ||
-                languageResult == TextToSpeech.LANG_NOT_SUPPORTED
-            ) {
-                val alternate = when (targetLocale.language) {
-                    "bn" -> Locale("bn", "BD")
-                    "en" -> Locale.UK
-                    else -> Locale("hi", "IN")
-                }
-                if (alternate != targetLocale) languageResult = engine.setLanguage(alternate)
-            }
-            if (languageResult == TextToSpeech.LANG_MISSING_DATA ||
-                languageResult == TextToSpeech.LANG_NOT_SUPPORTED
-            ) {
-                finish("এই ভাষার TTS voice ফোনে ইনস্টল নেই। Android-এর Text-to-speech settings থেকে voice data install করো।")
-                return@TextToSpeech
-            }
-
-            // Prefer an installed, non-network voice. Prefer female-labelled voices when the
-            // TTS engine exposes that information; otherwise choose its highest-quality local voice.
-            val availableVoices = engine.voices.orEmpty()
-            val matchingVoices = availableVoices.filter { it.locale.language == targetLocale.language }
-            val offlineVoices = matchingVoices.filterNot { it.isNetworkConnectionRequired }
-            val candidates = offlineVoices.ifEmpty { matchingVoices }
-            val selectedVoice = candidates.sortedWith(
-                compareByDescending<android.speech.tts.Voice> {
-                    it.name.contains("female", true) || it.name.contains("fem", true)
-                }.thenByDescending { it.quality }
-                    .thenBy { it.latency }
-            ).firstOrNull()
-            if (selectedVoice != null) {
-                try { engine.voice = selectedVoice } catch (_: Exception) {}
-            }
-            engine.setSpeechRate(0.98f)
-            engine.setPitch(1.07f)
-
-            engine.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
-                override fun onStart(id: String?) {
-                    Log.i("JASMIN_LOCAL_TTS", "Local TTS playback started")
+                val statusCode = conn.responseCode
+                if (statusCode !in 200..299) {
+                    val detail = conn.errorStream
+                        ?.bufferedReader()
+                        ?.use { it.readText() }
+                        .orEmpty()
+                    throw IllegalStateException(
+                        "Fish Audio Sarah request failed ($statusCode): $detail"
+                    )
                 }
 
-                override fun onDone(id: String?) {
-                    mainHandler.post { finish(null) }
+                val audioBytes = conn.inputStream.use { it.readBytes() }
+                Log.i("JASMIN_TIMING", "TTS audio downloaded: ${audioBytes.size} bytes")
+                if (audioBytes.isEmpty()) {
+                    throw IllegalStateException("Fish Audio returned empty audio.")
                 }
 
-                override fun onError(id: String?) {
-                    mainHandler.post { finish("Android on-device voice playback failed.") }
+                java.io.File(
+                    context.cacheDir,
+                    "jasmin-sarvam-${UUID.randomUUID()}.mp3"
+                ).apply {
+                    writeBytes(audioBytes)
                 }
-
-                override fun onError(id: String?, errorCode: Int) {
-                    mainHandler.post { finish("Android on-device voice playback failed ($errorCode).") }
-                }
-
-                override fun onStop(id: String?, interrupted: Boolean) {
-                    if (interrupted) mainHandler.post { finish("__INTERRUPTED__") }
-                }
-            })
-
-            playbackController?.interruptPlayback = {
-                mainHandler.post {
-                    try { engine.stop() } catch (_: Exception) {}
-                    finish("__INTERRUPTED__")
-                }
-            }
-            playbackController?.streamStop = playbackController?.interruptPlayback
-
-            Log.i(
-                "JASMIN_LOCAL_TTS",
-                "Using Android TTS locale=${selectedVoice?.locale ?: targetLocale}, " +
-                    "offlineVoice=${selectedVoice?.isNetworkConnectionRequired == false}"
-            )
-            val result = engine.speak(text, TextToSpeech.QUEUE_FLUSH, Bundle(), utteranceId)
-            if (result == TextToSpeech.ERROR) {
-                finish("Android on-device voice could not start speaking.")
+            } finally {
+                connection?.disconnect()
             }
         }
-        playbackController?.interruptPlayback = {
-            mainHandler.post {
-                try { speech?.stop() } catch (_: Exception) {}
+    } catch (e: Exception) {
+        return "Fish Audio Sarah voice error: ${e.message ?: "Audio request failed"}"
+    }
+
+    return withContext(Dispatchers.Main) {
+        val player = android.media.MediaPlayer()
+        val playbackResult = CompletableDeferred<String?>()
+        val finished = AtomicBoolean(false)
+
+        fun finish(result: String?) {
+            if (!finished.compareAndSet(false, true)) return
+            if (playbackController?.player === player) playbackController.player = null
+            playbackController?.interruptPlayback = null
+            try {
+                player.release()
+            } catch (_: Exception) {
+            }
+            audioFile.delete()
+            if (!playbackResult.isCompleted) playbackResult.complete(result)
+        }
+
+        try {
+            playbackController?.player = player
+            playbackController?.interruptPlayback = {
+                Log.i("JASMIN_VOICE", "Playback interrupted by user speech")
                 finish("__INTERRUPTED__")
             }
-        }
-        playbackController?.streamStop = playbackController?.interruptPlayback
-    } catch (error: Exception) {
-        finish("Android on-device voice error: ${error.message ?: error.javaClass.simpleName}")
-    }
 
-    continuation.invokeOnCancellation {
-        mainHandler.post { finish("__INTERRUPTED__") }
+            player.setDataSource(audioFile.absolutePath)
+            player.setOnPreparedListener { mediaPlayer ->
+                Log.i("JASMIN_TIMING", "MediaPlayer prepared; audio playback starts")
+                mediaPlayer.start()
+            }
+            player.setOnCompletionListener {
+                finish(null)
+            }
+            player.setOnErrorListener { _, what, extra ->
+                finish("Fish Audio audio playback failed ($what/$extra).")
+                true
+            }
+            player.prepareAsync()
+
+            withTimeout(120000) {
+                playbackResult.await()
+            }
+        } catch (e: Exception) {
+            finish("Fish Audio playback error: ${e.message ?: "Could not play audio"}")
+            playbackResult.await()
+        }
     }
 }
 
