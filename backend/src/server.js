@@ -1,6 +1,8 @@
 
 import express from "express";
 import { createServer } from "node:http";
+import { Readable } from "node:stream";
+import { pipeline } from "node:stream/promises";
 import { WebSocket, WebSocketServer } from "ws";
 import cors from "cors";
 import rateLimit from "express-rate-limit";
@@ -19,6 +21,7 @@ app.use("/api", rateLimit({
 }));
 
 const port = Number(process.env.PORT || 3000);
+const fishTtsSessions = new Map();
 
 function getRequestGeminiClient(req) {
   const key = String(req.get("x-gemini-api-key") || "").trim();
@@ -244,6 +247,100 @@ app.post("/api/chat/stream", async (req, res) => {
       res.write(`data: ${JSON.stringify({ error: "Gemini streaming request failed." })}\n\n`);
       res.end();
     }
+  }
+});
+
+app.post("/api/tts/session", (req, res) => {
+  const text = String(req.body?.text || "").trim();
+  if (!text || text.length > 2500) return res.status(400).json({ error: "Text must be 1-2500 characters." });
+  const fishKey = String(process.env.FISH_AUDIO_API_KEY || "").trim();
+  if (!fishKey) return res.status(503).json({ error: "Fish Audio API key is not configured." });
+
+  const now = Date.now();
+  for (const [id, session] of fishTtsSessions) {
+    if (session.expiresAt <= now) fishTtsSessions.delete(id);
+  }
+  if (fishTtsSessions.size > 100) return res.status(429).json({ error: "Too many pending voice sessions. Try again shortly." });
+
+  const sessionId = crypto.randomUUID();
+  fishTtsSessions.set(sessionId, { text, expiresAt: now + 90_000 });
+  res.json({ sessionId });
+});
+
+app.get("/api/tts/stream/:sessionId", async (req, res) => {
+  const session = fishTtsSessions.get(req.params.sessionId);
+  fishTtsSessions.delete(req.params.sessionId);
+  if (!session || session.expiresAt <= Date.now()) {
+    return res.status(404).json({ error: "Voice session expired. Please try again." });
+  }
+
+  const fishKey = String(process.env.FISH_AUDIO_API_KEY || "").trim();
+  if (!fishKey) return res.status(503).json({ error: "Fish Audio API key is not configured." });
+
+  const startedAt = Date.now();
+  const controller = new AbortController();
+  let audioBytes = 0;
+  const abortUpstream = () => controller.abort();
+  req.on("aborted", abortUpstream);
+  res.on("close", () => {
+    if (!res.writableEnded) abortUpstream();
+  });
+
+  try {
+    const response = await fetch("https://api.fish.audio/v1/tts", {
+      method: "POST",
+      headers: {
+        "Authorization": `Bearer ${fishKey}`,
+        "Content-Type": "application/json",
+        "model": "s3-pro-free"
+      },
+      body: JSON.stringify({
+        text: session.text,
+        reference_id: "933563129e564b19a115bedd57b7406a",
+        format: "mp3",
+        latency: "balanced"
+      }),
+      signal: controller.signal
+    });
+
+    if (!response.ok || !response.body) {
+      const detail = await response.text().catch(() => "");
+      console.error("Fish Audio stream error", {
+        status: response.status,
+        detail: detail.slice(0, 300),
+        elapsedMs: Date.now() - startedAt
+      });
+      if (!res.headersSent) res.status(response.status === 429 ? 429 : 502).json({
+        error: "Fish Audio Sarah stream could not start."
+      });
+      return;
+    }
+
+    res.status(200);
+    res.setHeader("Content-Type", "audio/mpeg");
+    res.setHeader("Cache-Control", "no-store, no-cache, must-revalidate");
+    res.setHeader("X-Content-Type-Options", "nosniff");
+
+    const audioStream = Readable.fromWeb(response.body);
+    audioStream.on("data", chunk => { audioBytes += chunk.length; });
+    await pipeline(audioStream, res);
+    console.log("Fish Audio stream timing", {
+      firstHeadersMs: Date.now() - startedAt,
+      totalMs: Date.now() - startedAt,
+      audioBytes
+    });
+  } catch (error) {
+    if (error?.name !== "AbortError") {
+      console.error("Fish Audio stream failed", {
+        message: error?.message || String(error),
+        elapsedMs: Date.now() - startedAt,
+        audioBytes
+      });
+      if (!res.headersSent) res.status(502).json({ error: "Fish Audio stream failed." });
+      else if (!res.destroyed) res.destroy(error);
+    }
+  } finally {
+    req.off("aborted", abortUpstream);
   }
 });
 
