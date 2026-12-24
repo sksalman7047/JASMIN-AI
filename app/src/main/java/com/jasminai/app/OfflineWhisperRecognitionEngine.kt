@@ -13,6 +13,7 @@ import dev.ffmpegkit.whisper.WhisperModel
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
@@ -59,6 +60,7 @@ class OfflineWhisperRecognitionEngine(
     @Volatile private var echoCanceler: AcousticEchoCanceler? = null
     @Volatile private var noiseSuppressor: NoiseSuppressor? = null
     @Volatile private var model: WhisperModel? = null
+    @Volatile private var captureJob: Job? = null
     @Volatile private var aecEnabled = false
 
     suspend fun start() {
@@ -67,6 +69,7 @@ class OfflineWhisperRecognitionEngine(
             val modelFile = ensureModelFile()
             onStatus("LOADING OFFLINE VOICE MODEL...")
             model = Whisper.loadModel(appContext, modelFile.absolutePath)
+            if (!running.get()) { model?.let { Whisper.releaseModel(it) }; model = null; return }
             val minBuffer = AudioRecord.getMinBufferSize(
                 SAMPLE_RATE, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT
             )
@@ -93,11 +96,18 @@ class OfflineWhisperRecognitionEngine(
                 noiseSuppressor = NoiseSuppressor.create(audio.audioSessionId)?.also { it.enabled = true }
             }
             audio.startRecording()
+            if (!running.get()) { cleanupAudio(); model?.let { Whisper.releaseModel(it) }; model = null; return }
             if (audio.recordingState != AudioRecord.RECORDSTATE_RECORDING) {
                 throw IllegalStateException("Microphone did not enter recording state")
             }
             onStatus(if (aecEnabled) "LISTENING... (ECHO CANCELLATION ON)" else "LISTENING... (DEVICE AEC UNAVAILABLE)")
-            scope.launch { captureLoop(audio) }
+            captureJob = scope.launch {
+                try { captureLoop(audio) }
+                finally {
+                    model?.let { try { Whisper.releaseModel(it) } catch (_: Exception) {} }
+                    model = null
+                }
+            }
         } catch (e: Exception) {
             running.set(false)
             cleanupAudio()
@@ -270,8 +280,7 @@ class OfflineWhisperRecognitionEngine(
         if (!running.getAndSet(false)) return
         scope.cancel()
         cleanupAudio()
-        model?.let { Whisper.releaseModel(it) }
-        model = null
+        // The capture coroutine releases the native model after any in-flight JNI transcription returns.
     }
 
     private fun cleanupAudio() {
