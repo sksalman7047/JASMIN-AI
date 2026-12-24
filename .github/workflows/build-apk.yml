@@ -5,7 +5,7 @@ on:
   workflow_dispatch:
   push:
     branches:
-      - main
+      - main\n      - feature/offline-aec-voice-engine
 
 permissions:
   contents: read
