@@ -13,7 +13,7 @@ This branch introduces a fully on-device speech-input path for Bengali, Hindi, a
 
 ## First-run download
 
-The multilingual Whisper base model is downloaded from the public Hugging Face model repository into app-private storage on first use (about 142 MB). No audio is uploaded to a speech-recognition service. Internet is needed only to obtain the model and for the existing chat/TTS backend.
+The multilingual Whisper base model is downloaded from the pinned Hugging Face model revision into app-private storage on first use (about 148 MB); SHA-256 is checked before the model is loaded. No audio is uploaded to a speech-recognition service. Internet is needed only to obtain the model and for the existing chat/TTS backend.
 
 ## Important limitations
 
