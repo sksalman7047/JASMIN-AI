@@ -611,6 +611,7 @@ private fun JasminScreen(
             return
         }
         val requestStartedAt = SystemClock.elapsedRealtime()
+        val micWasMutedBeforeReply = microphoneMuted
         Log.i("JASMIN_TIMING", "sendMessage started: fromVoice=" + fromVoice + ", chars=" + message.length)
 
         if (!fromVoice && !voiceOnlyMode) lines.add(ChatLine(true, message))
@@ -912,6 +913,10 @@ private fun JasminScreen(
                         },
                         onAudioStarted = {
                             speaking = true
+                            if (!micWasMutedBeforeReply) {
+                                microphoneMuted = true
+                                setLiveMicMuted(context, true)
+                            }
                             status = "JASMIN IS SPEAKING"
                             jasminState = JasminState.SPEAKING
                         }
@@ -967,6 +972,10 @@ private fun JasminScreen(
                 currentAssistantSpeech = answer
                 lastAssistantSpeech = answer
                 assistantSpeechFinishedAt = 0L
+                if (!micWasMutedBeforeReply) {
+                    microphoneMuted = true
+                    setLiveMicMuted(context, true)
+                }
                 val error = if (streamedVoiceUsed) {
                     streamedVoiceResult?.error
                 } else {
@@ -992,6 +1001,10 @@ private fun JasminScreen(
             }
 
             busy = false
+            if (!micWasMutedBeforeReply) {
+                microphoneMuted = false
+                setLiveMicMuted(context, false)
+            }
 
             val interruptedText = pendingBargeInText.trim()
             if (interruptedText.isNotEmpty()) {
@@ -1063,13 +1076,10 @@ private fun JasminScreen(
                         }
                     }
                     JasminLiveMicService.EVENT_SPEECH_STARTED -> {
-                        // This event is emitted by the AudioRecord pipeline only when Android AEC
-                        // is attached and enabled on this exact microphone session.
-                        if (speaking && busy && !bargeInDetected) {
-                            bargeInDetected = true
-                            playbackController.stop()
-                            status = "JASMIN STOPPED — LISTENING TO YOU"
-                            Log.i("JASMIN_LIVE_ASR", "AEC-backed speech onset interrupted TTS")
+                        // Voice output is never interrupted by spoken commands. The microphone
+                        // is muted at the engine while TTS plays and reopened after playback.
+                        if (speaking && busy) {
+                            Log.d("JASMIN_LIVE_ASR", "Ignored speech onset while Jasmin is speaking")
                         }
                     }
                     JasminLiveMicService.EVENT_PARTIAL -> {
@@ -1086,6 +1096,10 @@ private fun JasminScreen(
                     JasminLiveMicService.EVENT_FINAL -> {
                         val spoken = intent.getStringExtra(JasminLiveMicService.EXTRA_TEXT).orEmpty().trim()
                         if (spoken.isBlank()) return
+                        if (speaking && busy) {
+                            Log.d("JASMIN_LIVE_ASR", "Discarded utterance captured during Jasmin speech")
+                            return
+                        }
                         Log.i("JASMIN_TIMING", "final transcript reached MainActivity: chars=" + spoken.length)
                         val normalized = spoken.lowercase(Locale.ROOT).filter { it.isLetterOrDigit() || it.isWhitespace() }.replace(Regex("\\s+"), " ").trim()
                         val recentAssistantText = currentAssistantSpeech.ifBlank {
@@ -1336,10 +1350,11 @@ private fun JasminScreen(
                             normalizedSpoken.isNotBlank() &&
                             normalizedAssistant.contains(normalizedSpoken)
 
-                        if (speaking && busy && !bargeInDetected && !matchesJasminEcho) {
-                            bargeInDetected = true
-                            playbackController.stop()
-                            status = "JASMIN STOPPED — LISTENING TO YOU"
+                        // Never interrupt TTS from the fallback recognizer either.
+                        if (speaking && busy) {
+                            Log.d("JASMIN_VOICE", "Ignored fallback recognition while Jasmin is speaking")
+                            partialSpeech = ""
+                            return
                         }
 
                         val stopCommand = spoken
@@ -1404,19 +1419,9 @@ private fun JasminScreen(
                         ?.firstOrNull().orEmpty()
                     partialSpeech = partial
 
-                    if (speaking && busy && !bargeInDetected && partial.length >= 2) {
-                        val heard = partial.lowercase(Locale.ROOT)
-                            .filter { it.isLetterOrDigit() || it.isWhitespace() }
-                            .replace(Regex("\\s+"), " ").trim()
-                        val assistantText = currentAssistantSpeech.lowercase(Locale.ROOT)
-                            .filter { it.isLetterOrDigit() || it.isWhitespace() }
-                            .replace(Regex("\\s+"), " ").trim()
-                        if (heard.isNotBlank() && !assistantText.contains(heard)) {
-                            bargeInDetected = true
-                            playbackController.stop()
-                            status = "JASMIN STOPPED — LISTENING TO YOU"
-                            Log.i("JASMIN_VOICE", "Barge-in confirmed from non-echo partial speech")
-                        }
+                    if (speaking && busy) {
+                        // Do not run partial-result barge-in detection while TTS is playing.
+                        partialSpeech = ""
                     }
                 }
 
