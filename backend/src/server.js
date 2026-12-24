@@ -460,22 +460,30 @@ httpServer.on("upgrade", (request, socket, head) => {
         throw new Error(`Fish Audio TTS failed (${response.status}): ${detail.slice(0, 300)}`);
       }
 
-      const pcm = Buffer.from(await response.arrayBuffer());
-      if (!pcm.length) throw new Error("Fish Audio returned empty audio.");
       if (closed) return;
-      if (firstTtsAudioMs === null) {
-        firstTtsAudioMs = Date.now() - startedAt;
-        console.log("Fish Audio first audio timing", { firstGeminiTokenMs, firstTtsAudioMs, ttsRequestCount });
+      const reader = response.body.getReader();
+      let segmentBytes = 0;
+      // Forward PCM as soon as Fish Audio produces it; never wait for the
+      // entire sentence to finish generating before Android can play it.
+      while (!closed) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        if (!value || value.byteLength === 0) continue;
+        const pcm = Buffer.from(value);
+        segmentBytes += pcm.length;
+        if (firstTtsAudioMs === null) {
+          firstTtsAudioMs = Date.now() - startedAt;
+          console.log("Fish Audio first audio timing", { firstGeminiTokenMs, firstTtsAudioMs, ttsRequestCount });
+        }
+        audioChunkCount += 1;
+        totalAudioBytes += pcm.length;
+        const frameBytes = 8192;
+        for (let offset = 0; offset < pcm.length && !closed; offset += frameBytes) {
+          if (client.readyState !== WebSocket.OPEN) break;
+          client.send(pcm.subarray(offset, Math.min(offset + frameBytes, pcm.length)));
+        }
       }
-      audioChunkCount += 1;
-      totalAudioBytes += pcm.length;
-
-      // Android AudioTrack consumes mono 24 kHz PCM16. Send bounded frames.
-      const frameBytes = 8192;
-      for (let offset = 0; offset < pcm.length && !closed; offset += frameBytes) {
-        if (client.readyState !== WebSocket.OPEN) break;
-        client.send(pcm.subarray(offset, Math.min(offset + frameBytes, pcm.length)));
-      }
+      if (segmentBytes === 0 && !closed) throw new Error("Fish Audio returned empty audio.");
     };
 
     const runVoice = async payload => {
@@ -488,13 +496,22 @@ httpServer.on("upgrade", (request, socket, head) => {
           memory: payload?.memory,
           mode: "voice"
         });
+        // The Android client detects the user's speech language and sends
+        // its BCP-47 code. Enforce that language explicitly for spoken replies.
+        const voiceLanguage = String(payload?.languageCode || "bn-IN");
+        const voiceLanguageInstruction = voiceLanguage.startsWith("bn")
+          ? "VOICE OUTPUT LANGUAGE: Bengali only. Reply in natural conversational Bengali using Bengali script. Do not switch to Hindi or English, except unavoidable names or technical terms."
+          : voiceLanguage.startsWith("hi")
+            ? "VOICE OUTPUT LANGUAGE: Hindi only. Reply in natural conversational Hindi using Devanagari script. Do not switch to Bengali or English, except unavoidable names or technical terms."
+            : "VOICE OUTPUT LANGUAGE: English only. Reply in natural conversational English.";
+        const voiceSystemInstruction = requestContext.systemInstruction + "\\n" + voiceLanguageInstruction;
         const responseStream = await voiceAi.models.generateContentStream({
           model: process.env.GEMINI_MODEL || "gemini-3.1-flash-lite",
           contents: requestContext.contents,
           config: {
             maxOutputTokens: 128,
             thinkingConfig: { thinkingLevel: "MINIMAL" },
-            systemInstruction: requestContext.systemInstruction
+            systemInstruction: voiceSystemInstruction
           }
         });
 
