@@ -154,6 +154,8 @@ private suspend fun streamVoiceReply(
     val textBuffer = StringBuilder()
     val totalBytes = java.util.concurrent.atomic.AtomicLong(0L)
     val audioStarted = AtomicBoolean(false)
+    val streamStartElapsedMs = SystemClock.elapsedRealtime()
+    val firstTextLogged = AtomicBoolean(false)
     val mainHandler = android.os.Handler(android.os.Looper.getMainLooper())
     var finalText = ""
     var streamError: String? = null
@@ -232,6 +234,9 @@ private suspend fun streamVoiceReply(
                     "text" -> {
                         val part = event.optString("text")
                         if (part.isNotEmpty()) {
+                            if (firstTextLogged.compareAndSet(false, true)) {
+                                Log.i("JASMIN_TIMING", "voice first Gemini text after " + (SystemClock.elapsedRealtime() - streamStartElapsedMs) + "ms")
+                            }
                             val current = synchronized(textBuffer) {
                                 textBuffer.append(part)
                                 textBuffer.toString()
@@ -257,6 +262,7 @@ private suspend fun streamVoiceReply(
             val pcm = bytes.toByteArray()
             if (pcm.isNotEmpty()) {
                 if (audioStarted.compareAndSet(false, true)) {
+                    Log.i("JASMIN_TIMING", "voice first Sarah audio after " + (SystemClock.elapsedRealtime() - streamStartElapsedMs) + "ms")
                     mainHandler.post { onAudioStarted() }
                 }
                 var offset = 0
@@ -1032,7 +1038,9 @@ private fun JasminScreen(
     }
 
     val latestSend = rememberUpdatedState<(String) -> Unit> { message ->
-        sendMessage(message)
+        // Text from the always-on microphone is a voice turn: use the low-latency
+        // Gemini + Fish PCM WebSocket path, not the legacy full-clip MP3 endpoint.
+        sendMessage(message, fromVoice = true)
     }
 
     DisposableEffect(context) {
