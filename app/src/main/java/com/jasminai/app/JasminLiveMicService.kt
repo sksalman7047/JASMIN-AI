@@ -97,7 +97,7 @@ class JasminLiveMicService : Service() {
             onSpeechStarted = { publish(EVENT_SPEECH_STARTED, "") },
             onFinal = { text -> publish(EVENT_FINAL, text) },
             onStatus = { text -> publish(EVENT_STATUS, text) },
-            onError = { text -> handleEngineError(text) }
+            onFatalError = { text -> handleEngineError(text) }
         )
         engine = live
         live.setMuted(muted)
