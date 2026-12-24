@@ -28,7 +28,7 @@ jobs:
           npm install --prefix backend --ignore-scripts --no-audit --no-fund
           node --check backend/src/server.js
           node --check backend/src/assistant-core.js
-          node --input-type=module -e "import('@google/genai').then(({GoogleGenAI}) => { const client = new GoogleGenAI({apiKey: 'build-check', httpOptions: {apiVersion: 'v1beta'}}); if (!client.interactions?.create) process.exit(1); console.log('Gemini TTS SDK interface OK'); })"
+          cd backend && node --input-type=module -e "import('@google/genai').then(({GoogleGenAI}) => { const client = new GoogleGenAI({apiKey: 'build-check', httpOptions: {apiVersion: 'v1beta'}}); if (!client.interactions?.create) process.exit(1); console.log('Gemini TTS SDK interface OK'); })"
 
       - name: Set up Java
         uses: actions/setup-java@v4
