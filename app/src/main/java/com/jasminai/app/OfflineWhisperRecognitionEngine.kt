@@ -192,13 +192,24 @@ class OfflineWhisperRecognitionEngine(
         var lastVoiceAt = 0L
         var noiseFloor = 180.0
         var speechFrames = 0
+        var consecutiveReadErrors = 0
         try {
             while (running.get() && scope.isActive) {
                 val count = audio.read(frame, 0, frame.size, AudioRecord.READ_BLOCKING)
-                if (count <= 0) {
-                    if (count == AudioRecord.ERROR_DEAD_OBJECT) throw IllegalStateException("Microphone audio session ended")
+                if (count < 0) {
+                    consecutiveReadErrors++
+                    Log.e(TAG, "AudioRecord.read returned $count (consecutive=$consecutiveReadErrors)")
+                    if (count == AudioRecord.ERROR_DEAD_OBJECT || consecutiveReadErrors >= 3) {
+                        throw IllegalStateException("AudioRecord.read failed with code $count")
+                    }
+                    delay(25L)
                     continue
                 }
+                if (count == 0) {
+                    delay(10L)
+                    continue
+                }
+                consecutiveReadErrors = 0
                 if (muted) continue
                 var sum = 0.0
                 for (i in 0 until count) {
@@ -221,6 +232,7 @@ class OfflineWhisperRecognitionEngine(
                     utterance = ByteArrayOutputStream()
                     speechStartedAt = now - 40L
                     lastVoiceAt = now
+                    Log.i(TAG, "VAD speech onset; AEC enabled=$aecEnabled, rms=$rms")
                     if (aecEnabled) onSpeechStarted()
                     onStatus("HEARING YOUR VOICE...")
                 } else if (voiceFrame) {
@@ -239,10 +251,13 @@ class OfflineWhisperRecognitionEngine(
                     val completedPcm = out.toByteArray()
                     utterance = null
                     speechFrames = 0
+                    Log.i(TAG, "Utterance captured: durationMs=$duration, bytes=${completedPcm.size}")
                     if (!utteranceChannel.trySend(completedPcm).isSuccess) {
+                        Log.w(TAG, "Utterance queue full; transcription worker is behind")
                         onStatus("VOICE PROCESSOR BUSY - PLEASE SPEAK AGAIN")
+                    } else {
+                        onStatus("LISTENING...")
                     }
-                    onStatus("LISTENING...")
                 }
             }
         } catch (e: CancellationException) {
@@ -261,16 +276,18 @@ class OfflineWhisperRecognitionEngine(
             val wav = File(appContext.cacheDir, "jasmin-utterance-$now.wav")
             try {
                 writeWav(wav, pcm)
-                onStatus("PROCESSING SPEECH OFFLINE...")
+                onStatus("PROCESSING SPEECH — MICROPHONE REMAINS ACTIVE...")
                 val loaded = model ?: throw IllegalStateException("Offline model is not loaded")
                 val startedAt = android.os.SystemClock.elapsedRealtime()
+                Log.i(TAG, "Whisper decode started: audioBytes=${pcm.size}")
                 val result = Whisper.transcribe(
                     loaded, wav.absolutePath,
                     WhisperConfig(language = "auto", threads = 4, printTimestamps = false)
                 )
                 Log.i(TAG, "Whisper transcription took ${android.os.SystemClock.elapsedRealtime() - startedAt} ms")
                 val text = result.text.trim()
-                if (text.isNotBlank()) onFinal(text)
+                Log.i(TAG, "Whisper result: chars=${text.length}, elapsedMs=${android.os.SystemClock.elapsedRealtime() - startedAt}")
+                if (text.isNotBlank()) onFinal(text) else onStatus("VOICE NOT CLEAR — PLEASE TRY AGAIN")
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
