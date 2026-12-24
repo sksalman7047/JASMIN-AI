@@ -108,6 +108,11 @@ class OfflineWhisperRecognitionEngine(
                     model = null
                 }
             }
+        } catch (e: CancellationException) {
+            running.set(false)
+            cleanupAudio()
+            model?.let { try { Whisper.releaseModel(it) } catch (_: Exception) {} }
+            model = null
         } catch (e: Exception) {
             running.set(false)
             cleanupAudio()
