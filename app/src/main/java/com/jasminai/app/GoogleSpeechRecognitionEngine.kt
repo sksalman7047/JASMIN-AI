@@ -22,7 +22,7 @@ class GoogleSpeechRecognitionEngine(
     private val onSpeechStarted: () -> Unit,
     private val onFinal: (String) -> Unit,
     private val onStatus: (String) -> Unit,
-    private val onError: (String) -> Unit
+    private val onFatalError: (String) -> Unit
 ) {
     companion object {
         private const val TAG = "JASMIN_GOOGLE_ASR"
@@ -45,7 +45,7 @@ class GoogleSpeechRecognitionEngine(
         if (!running.compareAndSet(false, true)) return
         if (!SpeechRecognizer.isRecognitionAvailable(appContext)) {
             running.set(false)
-            onError("Google Speech Recognition is unavailable. Install or enable Google Speech Services.")
+            onFatalError("Google Speech Recognition is unavailable. Install or enable Google Speech Services.")
             return
         }
         try {
@@ -56,7 +56,7 @@ class GoogleSpeechRecognitionEngine(
         } catch (error: Exception) {
             running.set(false)
             Log.e(TAG, "Could not initialize speech recognizer", error)
-            onError("Speech recognizer initialization failed: ${error.message ?: error.javaClass.simpleName}")
+            onFatalError("Speech recognizer initialization failed: ${error.message ?: error.javaClass.simpleName}")
         }
     }
 
@@ -115,7 +115,7 @@ class GoogleSpeechRecognitionEngine(
             when (error) {
                 SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS -> {
                     running.set(false)
-                    onError("Microphone permission is missing.")
+                    onFatalError("Microphone permission is missing.")
                 }
                 SpeechRecognizer.ERROR_NO_MATCH,
                 SpeechRecognizer.ERROR_SPEECH_TIMEOUT -> scheduleRestart("LISTENING...")
