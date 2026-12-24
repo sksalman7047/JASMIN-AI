@@ -104,12 +104,11 @@ class OfflineWhisperRecognitionEngine(
             }
             Log.i(TAG, "Microphone ready; AEC enabled=$aecEnabled, NS enabled=${noiseSuppressor?.enabled == true}")
             onStatus("LISTENING...")
-            captureJob = scope.launch {
-                try { captureLoop(audio) }
-                finally {
-                    model?.let { try { Whisper.releaseModel(it) } catch (_: Exception) {} }
-                    model = null
-                }
+            val job = scope.launch { captureLoop(audio) }
+            captureJob = job
+            job.invokeOnCompletion {
+                model?.let { try { Whisper.releaseModel(it) } catch (_: Exception) {} }
+                model = null
             }
         } catch (e: CancellationException) {
             running.set(false)
@@ -292,7 +291,11 @@ class OfflineWhisperRecognitionEngine(
         if (!running.getAndSet(false)) return
         scope.cancel()
         cleanupAudio()
-        // The capture coroutine releases the native model after any in-flight JNI transcription returns.
+        if (captureJob == null) {
+            model?.let { try { Whisper.releaseModel(it) } catch (_: Exception) {} }
+            model = null
+        }
+        // Otherwise invokeOnCompletion releases the model after any in-flight JNI transcription returns.
     }
 
     private fun cleanupAudio() {
