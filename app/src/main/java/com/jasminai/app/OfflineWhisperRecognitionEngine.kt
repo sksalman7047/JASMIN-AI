@@ -16,6 +16,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
@@ -46,16 +47,17 @@ class OfflineWhisperRecognitionEngine(
     companion object {
         private const val TAG = "JASMIN_OFFLINE_ASR"
         private const val SAMPLE_RATE = 16_000
-        private const val MODEL_NAME = "ggml-base.bin"
-        private const val MODEL_URL = "https://huggingface.co/ggerganov/whisper.cpp/resolve/5359861c739e955e79d9a303bcbc70fb988958b1/ggml-base.bin?download=true"
-        private const val MODEL_SHA256 = "60ed5bc3dd14eea856493d334349b405782ddcaf0028d4b5df4088345fba2efe"
-        private const val SPEECH_RMS_MIN = 520.0
-        private const val END_SILENCE_MS = 850L
-        private const val MAX_UTTERANCE_MS = 20_000L
+        private const val MODEL_NAME = "ggml-tiny.bin"
+        private const val MODEL_URL = "https://huggingface.co/ggerganov/whisper.cpp/resolve/fb5ed9369c26eaf08392504d8446da431e0fffb9/ggml-tiny.bin?download=true"
+        private const val MODEL_SHA256 = "be07e048e1e599ad46341c8d2a135645097a538221678b7acdd1b1919c6e1b21"
+        private const val SPEECH_RMS_MIN = 360.0
+        private const val END_SILENCE_MS = 550L
+        private const val MAX_UTTERANCE_MS = 10_000L
     }
 
     private val appContext = context.applicationContext
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val utteranceChannel = Channel<ByteArray>(capacity = 1)
     private val running = AtomicBoolean(false)
     @Volatile private var muted = false
     @Volatile private var recorder: AudioRecord? = null
@@ -104,11 +106,15 @@ class OfflineWhisperRecognitionEngine(
             }
             Log.i(TAG, "Microphone ready; AEC enabled=$aecEnabled, NS enabled=${noiseSuppressor?.enabled == true}")
             onStatus("LISTENING...")
+            val transcriptionJob = scope.launch { transcriptionLoop() }
             val job = scope.launch { captureLoop(audio) }
             captureJob = job
             job.invokeOnCompletion {
-                model?.let { try { Whisper.releaseModel(it) } catch (_: Exception) {} }
-                model = null
+                utteranceChannel.close()
+                transcriptionJob.invokeOnCompletion {
+                    model?.let { try { Whisper.releaseModel(it) } catch (_: Exception) {} }
+                    model = null
+                }
             }
         } catch (e: CancellationException) {
             running.set(false)
@@ -128,9 +134,9 @@ class OfflineWhisperRecognitionEngine(
     private suspend fun ensureModelFile(): File = withContext(Dispatchers.IO) {
         val dir = File(appContext.filesDir, "speech-models").apply { mkdirs() }
         val target = File(dir, MODEL_NAME)
-        if (target.exists() && target.length() > 100_000_000L) return@withContext target
+        if (target.exists() && target.length() > 70_000_000L) return@withContext target
         val temp = File(dir, "$MODEL_NAME.download")
-        onStatus("DOWNLOADING FREE OFFLINE VOICE MODEL (ABOUT 142 MB)...")
+        onStatus("DOWNLOADING FREE OFFLINE VOICE MODEL (ABOUT 75 MB)...")
         val connection = (URL(MODEL_URL).openConnection() as HttpURLConnection).apply {
             connectTimeout = 25_000
             readTimeout = 90_000
@@ -167,7 +173,7 @@ class OfflineWhisperRecognitionEngine(
                     output.fd.sync()
                 }
             }
-            if (temp.length() < 100_000_000L) throw IllegalStateException("Downloaded voice model is incomplete")
+            if (temp.length() < 70_000_000L) throw IllegalStateException("Downloaded voice model is incomplete")
             val actualSha = digest.digest().joinToString("") { "%02x".format(it) }
             if (!actualSha.equals(MODEL_SHA256, true)) throw IllegalStateException("Offline voice model checksum mismatch")
             if (target.exists()) target.delete()
@@ -234,20 +240,8 @@ class OfflineWhisperRecognitionEngine(
                     writeWav(wav, out.toByteArray())
                     utterance = null
                     speechFrames = 0
-                    onStatus("PROCESSING SPEECH OFFLINE...")
-                    try {
-                        val loaded = model ?: throw IllegalStateException("Offline model is not loaded")
-                        val result = Whisper.transcribe(
-                            loaded, wav.absolutePath,
-                            WhisperConfig(language = "auto", threads = 4, printTimestamps = false)
-                        )
-                        val text = result.text.trim()
-                        if (text.isNotBlank()) onFinal(text)
-                    } catch (e: Exception) {
-                        Log.e(TAG, "Offline transcription failed", e)
-                        onStatus("VOICE RECOGNITION RETRYING...")
-                    } finally {
-                        wav.delete()
+                    if (!utteranceChannel.trySend(out.toByteArray()).isSuccess) {
+                        onStatus("VOICE PROCESSOR BUSY - PLEASE SPEAK AGAIN")
                     }
                     onStatus("LISTENING...")
                 }
@@ -258,6 +252,34 @@ class OfflineWhisperRecognitionEngine(
             if (running.get()) {
                 Log.e(TAG, "Microphone capture loop failed", e)
                 onFatalError("MIC ERROR: AUDIO_CAPTURE ${e.message ?: e.javaClass.simpleName}")
+            }
+        }
+    }
+
+    private suspend fun transcriptionLoop() {
+        for (pcm in utteranceChannel) {
+            val now = android.os.SystemClock.elapsedRealtime()
+            val wav = File(appContext.cacheDir, "jasmin-utterance-$now.wav")
+            try {
+                writeWav(wav, pcm)
+                onStatus("PROCESSING SPEECH OFFLINE...")
+                val loaded = model ?: throw IllegalStateException("Offline model is not loaded")
+                val startedAt = android.os.SystemClock.elapsedRealtime()
+                val result = Whisper.transcribe(
+                    loaded, wav.absolutePath,
+                    WhisperConfig(language = "auto", threads = 4, printTimestamps = false)
+                )
+                Log.i(TAG, "Whisper transcription took ${android.os.SystemClock.elapsedRealtime() - startedAt} ms")
+                val text = result.text.trim()
+                if (text.isNotBlank()) onFinal(text)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.e(TAG, "Offline transcription failed", e)
+                onStatus("VOICE RECOGNITION RETRYING...")
+            } finally {
+                wav.delete()
+                if (running.get()) onStatus("LISTENING...")
             }
         }
     }
