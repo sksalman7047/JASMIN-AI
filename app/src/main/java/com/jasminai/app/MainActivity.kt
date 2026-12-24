@@ -648,6 +648,7 @@ private fun JasminScreen(
             val normalizedDigits = message.map { ch -> when (ch) { '০' -> '0'; '১' -> '1'; '২' -> '2'; '৩' -> '3'; '৪' -> '4'; '৫' -> '5'; '৬' -> '6'; '৭' -> '7'; '৮' -> '8'; '৯' -> '9'; else -> ch } }.joinToString("")
             val alarmMatch = Regex("""(?:set an alarm|set alarm|alarm|অ্যালার্ম|এলার্ম)\s*(?:for|at|দাও|দিয়ে দাও)?\s*(\d{1,2})(?::(\d{2}))?\s*(am|pm)?""", RegexOption.IGNORE_CASE).find(normalizedDigits)
 
+            var streamedVoiceResult: VoiceStreamResult? = null
             val answer = when {
                 callMatch != null && !callAssistantEnabled -> "Call Assistant বন্ধ আছে। Three dots থেকে এটি চালু করো।"
 
@@ -901,7 +902,27 @@ private fun JasminScreen(
                         jasminState = JasminState.THINKING
                         speaking = false
                     }
-                    chatRequest(message, conversationHistory.dropLast(1), savedMemory, geminiApiKey)
+                    if (fromVoice && voiceEnabled) {
+                        streamedVoiceResult = streamVoiceReply(
+                            message,
+                            conversationHistory.dropLast(1),
+                            savedMemory,
+                            geminiApiKey,
+                            playbackController,
+                            onText = { partial ->
+                                currentAssistantSpeech = partial
+                                lastAssistantSpeech = partial
+                            },
+                            onAudioStarted = {
+                                speaking = true
+                                status = "JASMIN IS SPEAKING"
+                                jasminState = JasminState.SPEAKING
+                            }
+                        )
+                        streamedVoiceResult?.text.orEmpty()
+                    } else {
+                        chatRequest(message, conversationHistory.dropLast(1), savedMemory, geminiApiKey)
+                    }
                 }
             }
 
@@ -932,11 +953,15 @@ private fun JasminScreen(
                     setLiveMicMuted(context, true)
                 }
                 // Sarah is the only voice output; never fall back to Android TTS.
-                val error = speakRequest(context, answer, playbackController) {
-                    speaking = true
-                    currentAssistantSpeech = answer
-                    status = "JASMIN IS SPEAKING"
-                    jasminState = JasminState.SPEAKING
+                val error = if (streamedVoiceResult != null) {
+                    streamedVoiceResult?.error
+                } else {
+                    speakRequest(context, answer, playbackController) {
+                        speaking = true
+                        currentAssistantSpeech = answer
+                        status = "JASMIN IS SPEAKING"
+                        jasminState = JasminState.SPEAKING
+                    }
                 }
                 Log.i("JASMIN_TIMING", "TTS playback finished after ${SystemClock.elapsedRealtime() - ttsStartedAt}ms")
 
