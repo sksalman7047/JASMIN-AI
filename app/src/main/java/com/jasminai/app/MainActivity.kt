@@ -1040,9 +1040,31 @@ private fun JasminScreen(
                     JasminLiveMicService.EVENT_PARTIAL -> {
                         val partial = intent.getStringExtra(JasminLiveMicService.EXTRA_TEXT).orEmpty().trim()
                         if (partial.isNotBlank()) {
-                            // Partial ASR is noisy while TTS is playing. Never stop playback
-                            // from a partial transcript; wait for the completed utterance.
                             partialSpeech = partial
+                            if (speaking && busy && partial.length >= 8 && !bargeInDetected) {
+                                val partialNormalized = partial.lowercase(Locale.ROOT)
+                                    .filter { it.isLetterOrDigit() || it.isWhitespace() }
+                                    .replace(Regex("\\s+"), " ").trim()
+                                val currentAssistant = currentAssistantSpeech.lowercase(Locale.ROOT)
+                                    .filter { it.isLetterOrDigit() || it.isWhitespace() }
+                                    .replace(Regex("\\s+"), " ").trim()
+                                val partialWords = partialNormalized.split(" ").filter { it.length >= 2 }.toSet()
+                                val assistantWords = currentAssistant.split(" ").filter { it.length >= 2 }.toSet()
+                                val overlap = if (partialWords.isEmpty()) 0f
+                                    else partialWords.intersect(assistantWords).size.toFloat() / partialWords.size
+                                val likelyEcho = currentAssistant.isNotBlank() && (
+                                    currentAssistant.contains(partialNormalized) ||
+                                    (currentAssistant.length >= 24 && partialNormalized.contains(currentAssistant.take(24))) ||
+                                    (partialWords.size >= 2 && overlap >= 0.72f)
+                                )
+                                if (!likelyEcho && partialWords.size >= 2) {
+                                    bargeInDetected = true
+                                    pendingBargeInText = partial
+                                    playbackController.stop()
+                                    status = "JASMIN STOPPED — LISTENING TO YOU"
+                                    Log.i("JASMIN_LIVE_ASR", "Interrupted TTS from non-echo partial transcript")
+                                }
+                            }
                         }
                     }
                     JasminLiveMicService.EVENT_FINAL -> {
