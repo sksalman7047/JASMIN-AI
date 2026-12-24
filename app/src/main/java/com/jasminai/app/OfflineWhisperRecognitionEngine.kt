@@ -236,11 +236,10 @@ class OfflineWhisperRecognitionEngine(
 
                 val duration = now - speechStartedAt
                 if ((now - lastVoiceAt >= END_SILENCE_MS && duration >= 350L) || duration >= MAX_UTTERANCE_MS) {
-                    val wav = File(appContext.cacheDir, "jasmin-utterance-${now}.wav")
-                    writeWav(wav, out.toByteArray())
+                    val completedPcm = out.toByteArray()
                     utterance = null
                     speechFrames = 0
-                    if (!utteranceChannel.trySend(out.toByteArray()).isSuccess) {
+                    if (!utteranceChannel.trySend(completedPcm).isSuccess) {
                         onStatus("VOICE PROCESSOR BUSY - PLEASE SPEAK AGAIN")
                     }
                     onStatus("LISTENING...")
