@@ -5,6 +5,7 @@ import android.app.Service
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.content.pm.ServiceInfo
+import android.media.AudioManager
 import android.os.Build
 import android.os.IBinder
 import android.util.Log
@@ -42,6 +43,44 @@ class JasminLiveMicService : Service() {
     @Volatile private var userRequestedStop = false
     @Volatile private var reconnecting = false
     private var reconnectAttempts = 0
+    private var previousAudioMode: Int? = null
+    private var previousSpeakerphoneState: Boolean? = null
+    private var audioManager: AudioManager? = null
+
+    /**
+     * Put both capture and playback in Android communication mode so the
+     * platform AEC can use the downlink reference instead of treating
+     * Jasmin's loudspeaker output as unrelated room noise.
+     */
+    private fun configureCommunicationAudio() {
+        try {
+            val manager = getSystemService(AUDIO_SERVICE) as AudioManager
+            audioManager = manager
+            if (previousAudioMode == null) previousAudioMode = manager.mode
+            if (previousSpeakerphoneState == null) previousSpeakerphoneState = manager.isSpeakerphoneOn
+            manager.mode = AudioManager.MODE_IN_COMMUNICATION
+            manager.isSpeakerphoneOn = true
+            Log.i(TAG, "Communication audio configured: mode=${manager.mode}, speakerphone=${manager.isSpeakerphoneOn}")
+        } catch (e: Exception) {
+            Log.e(TAG, "Could not configure communication audio routing", e)
+            publish(EVENT_STATUS, "AUDIO ROUTING WARNING: ${e.message ?: "unknown"}")
+        }
+    }
+
+    private fun restoreAudioMode() {
+        try {
+            val manager = audioManager ?: return
+            previousSpeakerphoneState?.let { manager.isSpeakerphoneOn = it }
+            previousAudioMode?.let { manager.mode = it }
+            Log.i(TAG, "Previous audio routing restored")
+        } catch (e: Exception) {
+            Log.w(TAG, "Could not restore previous audio routing", e)
+        } finally {
+            previousAudioMode = null
+            previousSpeakerphoneState = null
+            audioManager = null
+        }
+    }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         when (intent?.action) {
@@ -50,6 +89,7 @@ class JasminLiveMicService : Service() {
                 reconnecting = false
                 Log.i(TAG, "Microphone stop requested by user/notification")
                 stopEngine("user requested stop")
+                restoreAudioMode()
                 stopForeground(STOP_FOREGROUND_REMOVE)
                 stopSelf()
                 return START_NOT_STICKY
@@ -91,6 +131,7 @@ class JasminLiveMicService : Service() {
             return
         }
 
+        configureCommunicationAudio()
         Log.i(TAG, "Starting offline Whisper/AEC engine; reconnectAttempt=$reconnectAttempts")
         val live = OfflineWhisperRecognitionEngine(
             context = applicationContext,
@@ -149,7 +190,6 @@ class JasminLiveMicService : Service() {
             engine = null
             try { failedEngine.stop() } catch (e: Exception) { Log.w(TAG, "Old microphone engine cleanup failed", e) }
             serviceScope.launch {
-                // Give Android time to release the dead AudioRecord session before creating another.
                 delay(if (micFailure) 1500L else 500L * reconnectAttempts)
                 if (userRequestedStop || engine != null) {
                     reconnecting = false
@@ -164,6 +204,7 @@ class JasminLiveMicService : Service() {
         Log.e(TAG, "Microphone stopped after unrecoverable/exhausted failure: $message")
         publish(EVENT_ERROR, message)
         stopEngine("fatal error")
+        restoreAudioMode()
         stopForeground(STOP_FOREGROUND_REMOVE)
         stopSelf()
     }
@@ -183,6 +224,7 @@ class JasminLiveMicService : Service() {
     override fun onDestroy() {
         Log.i(TAG, "Microphone service destroyed")
         stopEngine("service destroyed", publishStopped = false)
+        restoreAudioMode()
         serviceScope.cancel()
         super.onDestroy()
     }
