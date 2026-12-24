@@ -5,6 +5,7 @@ import { WebSocket, WebSocketServer } from "ws";
 import cors from "cors";
 import rateLimit from "express-rate-limit";
 import { GoogleGenAI } from "@google/genai";
+import { createAssistantRequest, createVoiceState } from "./assistant-core.js";
 import { SarvamAIClient } from "sarvamai";
 
 const app = express();
@@ -49,7 +50,9 @@ app.post("/api/validate-gemini-key", async (req, res) => {
 app.get("/health", (_req, res) => {
   res.json({
     ok: true,
-    service: "jasmin-backend"
+    service: "jasmin-backend",
+    assistantCore: "conversation-memory-v1",
+    voice: createVoiceState()
   });
 });
 
@@ -142,13 +145,7 @@ app.post("/api/vision", async (req, res) => {
       config: {
         maxOutputTokens: 180,
         thinkingConfig: { thinkingLevel: "MINIMAL" },
-        systemInstruction: `
-You are Jasmin, a helpful visual assistant created by Salman.
-Look carefully at the supplied image and answer the user's question using only visible evidence.
-Reply in the language used by the question. Support Bengali, Hindi and English.
-Be natural, concise and clear. If an object or text is unclear, say that you cannot identify it confidently.
-Never claim to see details that are not visible. Do not infer sensitive personal attributes.
-        `
+        systemInstruction: requestContext.systemInstruction
       }
     });
 
@@ -188,26 +185,13 @@ app.post("/api/chat", async (req, res) => {
       });
     }
 
-    const history = Array.isArray(req.body?.history)
-      ? req.body.history.slice(-10)
-      : [];
-
-    const conversation = history
-      .filter(item =>
-        item &&
-        (item.role === "user" || item.role === "model") &&
-        typeof item.text === "string" &&
-        item.text.trim().length > 0
-      )
-      .map(item => ({
-        role: item.role,
-        parts: [{ text: item.text.slice(0, 8000) }]
-      }));
-
-    conversation.push({
-      role: "user",
-      parts: [{ text: message }]
+    const requestContext = createAssistantRequest({
+      history: req.body?.history,
+      message,
+      memory: req.body?.memory,
+      mode: "chat"
     });
+    const conversation = requestContext.contents;
 
     const geminiStartedAt = Date.now();
     const response = await requestAi.models.generateContent({
@@ -218,24 +202,7 @@ app.post("/api/chat", async (req, res) => {
         thinkingConfig: {
           thinkingLevel: "MINIMAL"
         },
-        systemInstruction: `
-You are Jasmin AI, a helpful multilingual AI assistant.
-
-YOUR IDENTITY:
-- Your name is Jasmin.
-- Your creator is Salman.
-- Salman created and developed the Jasmin AI app.
-- Google provides the AI model technology, but Google did not create Jasmin AI.
-- If anyone asks who created, made, or developed you, clearly answer:
-  "আমাকে Salman তৈরি করেছে। আমি Salman-এর তৈরি Jasmin AI।"
-- Never claim that Google, Gemini, or another company created you.
-
-LANGUAGE:
-- Reply in the language used by the user.
-- Support Bengali, Hindi, and English.
-- Be friendly, natural, clear, and concise. Keep ordinary voice replies to 1-3 short sentences unless detail is necessary.
-- Do not invent personal memories or facts.
-        `
+        systemInstruction: requestContext.systemInstruction
       }
     });
 
@@ -274,20 +241,13 @@ app.post("/api/chat/stream", async (req, res) => {
       return res.status(400).json({ error: "Message must be 1-8000 characters." });
     }
 
-    const history = Array.isArray(req.body?.history) ? req.body.history.slice(-10) : [];
-    const conversation = history
-      .filter(item =>
-        item &&
-        (item.role === "user" || item.role === "model") &&
-        typeof item.text === "string" &&
-        item.text.trim().length > 0
-      )
-      .map(item => ({
-        role: item.role,
-        parts: [{ text: item.text.slice(0, 8000) }]
-      }));
-
-    conversation.push({ role: "user", parts: [{ text: message }] });
+    const requestContext = createAssistantRequest({
+      history: req.body?.history,
+      message,
+      memory: req.body?.memory,
+      mode: "chat-stream"
+    });
+    const conversation = requestContext.contents;
 
     const geminiStartedAt = Date.now();
     const responseStream = await requestAi.models.generateContentStream({
@@ -296,24 +256,7 @@ app.post("/api/chat/stream", async (req, res) => {
       config: {
         maxOutputTokens: 128,
         thinkingConfig: { thinkingLevel: "MINIMAL" },
-        systemInstruction: `
-You are Jasmin AI, a helpful multilingual AI assistant.
-
-YOUR IDENTITY:
-- Your name is Jasmin.
-- Your creator is Salman.
-- Salman created and developed the Jasmin AI app.
-- Google provides the AI model technology, but Google did not create Jasmin AI.
-- If anyone asks who created, made, or developed you, clearly answer:
-  "আমাকে Salman তৈরি করেছে। আমি Salman-এর তৈরি Jasmin AI।"
-- Never claim that Google, Gemini, or another company created you.
-
-LANGUAGE:
-- Reply in the language used by the user.
-- Support Bengali, Hindi, and English.
-- Be friendly, natural, clear, and concise. Keep ordinary voice replies to 1-3 short sentences unless detail is necessary.
-- Do not invent personal memories or facts.
-        `
+        systemInstruction: requestContext.systemInstruction
       }
     });
 
@@ -496,11 +439,13 @@ httpServer.on("upgrade", (request, socket, head) => {
         try {
           const message = String(payload?.message || "").trim();
           if (!message || message.length > 8000) throw new Error("Message must be 1-8000 characters.");
-          const history = Array.isArray(payload?.history) ? payload.history.slice(-6) : [];
-          const conversation = history
-            .filter(item => item && (item.role === "user" || item.role === "model") && typeof item.text === "string" && item.text.trim())
-            .map(item => ({ role: item.role, parts: [{ text: item.text.slice(0, 8000) }] }));
-          conversation.push({ role: "user", parts: [{ text: message }] });
+          const requestContext = createAssistantRequest({
+            history: payload?.history,
+            message,
+            memory: payload?.memory,
+            mode: "voice"
+          });
+          const conversation = requestContext.contents;
 
           const startedAt = Date.now();
           // Start Gemini generation while Sarvam TTS is connecting to reduce startup wait.
@@ -510,24 +455,7 @@ httpServer.on("upgrade", (request, socket, head) => {
             config: {
               maxOutputTokens: 128,
               thinkingConfig: { thinkingLevel: "MINIMAL" },
-              systemInstruction: `
-You are Jasmin AI, a helpful multilingual AI assistant.
-
-YOUR IDENTITY:
-- Your name is Jasmin.
-- Your creator is Salman.
-- Salman created and developed the Jasmin AI app.
-- Google provides the AI model technology, but Google did not create Jasmin AI.
-- If anyone asks who created, made, or developed you, clearly answer:
-  "আমাকে Salman তৈরি করেছে। আমি Salman-এর তৈরি Jasmin AI।"
-- Never claim that Google, Gemini, or another company created you.
-
-LANGUAGE:
-- Reply in the language used by the user.
-- Support Bengali, Hindi, and English.
-- Be friendly, natural, clear, and concise. Keep ordinary voice replies to 1-3 short sentences unless detail is necessary.
-- Do not invent personal memories or facts.
-        `
+              systemInstruction: requestContext.systemInstruction
             }
           });
           const ttsModel = process.env.SARVAM_TTS_MODEL || "bulbul:v3";
