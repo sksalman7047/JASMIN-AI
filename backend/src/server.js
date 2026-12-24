@@ -22,7 +22,7 @@ const port = Number(process.env.PORT || 3000);
 
 function getRequestGeminiClient(req) {
   const key = String(req.get("x-gemini-api-key") || "").trim();
-  return key ? new GoogleGenAI({ apiKey: key }) : null;
+  return key ? new GoogleGenAI({ apiKey: key, httpOptions: { apiVersion: "v1beta" } }) : null;
 }
 
 app.post("/api/validate-gemini-key", async (req, res) => {
@@ -253,24 +253,28 @@ app.post("/api/tts", async (req, res) => {
     if (!requestAi) return res.status(401).json({ error: "Google Gemini API Key is required." });
     const text = String(req.body?.text || "").trim();
     if (!text || text.length > 2500) return res.status(400).json({ error: "Text must be 1-2500 characters." });
-    const languageCode = /[\\u0980-\\u09FF]/.test(text) ? "bn-IN" : /[\\u0900-\\u097F]/.test(text) ? "hi-IN" : "en-IN";
     const startedAt = Date.now();
-    const response = await requestAi.models.generateContent({
+    const interaction = await requestAi.interactions.create({
       model: process.env.GEMINI_TTS_MODEL || "gemini-3.8-flash-tts",
-      contents: [{ role: "user", parts: [{ text, speechMetadata: { style: "Warm, natural, friendly female assistant voice. Clear pronunciation, conversational pace, gentle emotional expression." } }] }],
-      config: {
-        responseModalities: ["AUDIO"],
-        speechConfig: {
-          voiceConfig: { prebuiltVoiceConfig: { voiceName: process.env.GEMINI_TTS_VOICE || "Sulafat" } },
-          languageCode
-        }
-      }
+      input: [{
+        type: "user_input",
+        content: [{
+          type: "text",
+          text,
+          annotations: [{
+            type: "speech_metadata",
+            style: "Warm, natural, friendly female assistant voice. Clear pronunciation, conversational pace, gentle emotional expression."
+          }]
+        }]
+      }],
+      response_format: { type: "audio" },
+      generation_config: { speech_config: [{ voice: process.env.GEMINI_TTS_VOICE || "Sulafat" }] }
     });
-    const audioPart = response.candidates?.[0]?.content?.parts?.find(part => part.inlineData?.data);
-    if (!audioPart) throw new Error("Gemini TTS returned no audio.");
-    const audio = Buffer.from(audioPart.inlineData.data, "base64");
-    console.log("Gemini TTS timing", { totalMs: Date.now() - startedAt, audioBytes: audio.length, languageCode });
-    res.setHeader("Content-Type", audioPart.inlineData.mimeType || "audio/wav");
+    const encoded = interaction.output_audio?.data;
+    if (!encoded) throw new Error("Gemini TTS returned no audio.");
+    const audio = Buffer.from(encoded, "base64");
+    console.log("Gemini TTS timing", { totalMs: Date.now() - startedAt, audioBytes: audio.length });
+    res.setHeader("Content-Type", "audio/wav");
     res.setHeader("Cache-Control", "no-store");
     res.send(audio);
   } catch (error) {
@@ -312,7 +316,7 @@ httpServer.on("upgrade", (request, socket, head) => {
     return;
   }
 
-  const voiceAi = new GoogleGenAI({ apiKey: geminiKey });
+  const voiceAi = new GoogleGenAI({ apiKey: geminiKey, httpOptions: { apiVersion: "v1beta" } });
   voiceStreamServer.handleUpgrade(request, socket, head, client => {
     let closed = false;
     let started = false;
@@ -332,41 +336,37 @@ httpServer.on("upgrade", (request, socket, head) => {
     const synthesizeSegment = async segment => {
       const clean = String(segment || "").trim();
       if (!clean || closed) return;
-      const languageCode = /[\\u0980-\\u09FF]/.test(clean) ? "bn-IN" : /[\\u0900-\\u097F]/.test(clean) ? "hi-IN" : "en-IN";
       ttsRequestCount += 1;
-      const ttsStream = await voiceAi.models.generateContentStream({
+      const stream = await voiceAi.interactions.create({
         model: process.env.GEMINI_TTS_MODEL || "gemini-3.8-flash-tts",
-        contents: [{
-          role: "user",
-          parts: [{
+        input: [{
+          type: "user_input",
+          content: [{
+            type: "text",
             text: clean,
-            speechMetadata: { style: "Warm, natural, friendly female assistant voice. Clear Bengali, Hindi or Indian English pronunciation. Conversational pace, gentle emotional expression. Do not add words." }
+            annotations: [{
+              type: "speech_metadata",
+              style: "Warm, natural, friendly female assistant voice. Clear Bengali, Hindi or Indian English pronunciation. Conversational pace, gentle emotional expression. Do not add words."
+            }]
           }]
         }],
-        config: {
-          responseModalities: ["AUDIO"],
-          speechConfig: {
-            voiceConfig: { prebuiltVoiceConfig: { voiceName: process.env.GEMINI_TTS_VOICE || "Sulafat" } },
-            languageCode
-          }
-        }
+        response_format: { type: "audio", mime_type: "audio/l16", sample_rate: 24000 },
+        generation_config: { speech_config: [{ voice: process.env.GEMINI_TTS_VOICE || "Sulafat" }] },
+        stream: true
       });
 
-      for await (const chunk of ttsStream) {
+      for await (const event of stream) {
         if (closed) break;
-        for (const part of chunk.candidates?.[0]?.content?.parts || []) {
-          const encoded = part.inlineData?.data;
-          if (!encoded) continue;
-          const pcm = Buffer.from(encoded, "base64");
-          if (!pcm.length) continue;
-          if (firstTtsAudioMs === null) {
-            firstTtsAudioMs = Date.now() - startedAt;
-            console.log("Gemini voice first audio timing", { firstGeminiTokenMs, firstTtsAudioMs, ttsRequestCount });
-          }
-          audioChunkCount += 1;
-          totalAudioBytes += pcm.length;
-          if (client.readyState === WebSocket.OPEN) client.send(pcm, { binary: true });
+        if (event.event_type !== "step.delta" || event.delta?.type !== "audio" || !event.delta.data) continue;
+        const pcm = Buffer.from(event.delta.data, "base64");
+        if (!pcm.length) continue;
+        if (firstTtsAudioMs === null) {
+          firstTtsAudioMs = Date.now() - startedAt;
+          console.log("Gemini voice first audio timing", { firstGeminiTokenMs, firstTtsAudioMs, ttsRequestCount });
         }
+        audioChunkCount += 1;
+        totalAudioBytes += pcm.length;
+        if (client.readyState === WebSocket.OPEN) client.send(pcm, { binary: true });
       }
     };
 
