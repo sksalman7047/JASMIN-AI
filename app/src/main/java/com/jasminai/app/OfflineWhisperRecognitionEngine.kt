@@ -47,7 +47,8 @@ class OfflineWhisperRecognitionEngine(
         private const val TAG = "JASMIN_OFFLINE_ASR"
         private const val SAMPLE_RATE = 16_000
         private const val MODEL_NAME = "ggml-base.bin"
-        private const val MODEL_URL = "https://huggingface.co/ggerganov/whisper.cpp/resolve/5359861c739e955e79d9a303bcbc70fb988958b1/ggml-base.bin?download=true"\n        private const val MODEL_SHA256 = "60ed5bc3dd14eea856493d334349b405782ddcaf0028d4b5df4088345fba2efe"
+        private const val MODEL_URL = "https://huggingface.co/ggerganov/whisper.cpp/resolve/5359861c739e955e79d9a303bcbc70fb988958b1/ggml-base.bin?download=true"
+        private const val MODEL_SHA256 = "60ed5bc3dd14eea856493d334349b405782ddcaf0028d4b5df4088345fba2efe"
         private const val SPEECH_RMS_MIN = 520.0
         private const val END_SILENCE_MS = 850L
         private const val MAX_UTTERANCE_MS = 20_000L
@@ -101,7 +102,8 @@ class OfflineWhisperRecognitionEngine(
             if (audio.recordingState != AudioRecord.RECORDSTATE_RECORDING) {
                 throw IllegalStateException("Microphone did not enter recording state")
             }
-            Log.i(TAG, "Microphone ready; AEC enabled=$aecEnabled, NS enabled=${noiseSuppressor?.enabled == true}")\n            onStatus("LISTENING...")
+            Log.i(TAG, "Microphone ready; AEC enabled=$aecEnabled, NS enabled=${noiseSuppressor?.enabled == true}")
+            onStatus("LISTENING...")
             captureJob = scope.launch {
                 try { captureLoop(audio) }
                 finally {
