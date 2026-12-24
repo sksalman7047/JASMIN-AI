@@ -90,8 +90,8 @@ class JasminLiveMicService : Service() {
             return
         }
 
-        Log.i(TAG, "Starting live microphone engine; reconnectAttempt=$reconnectAttempts")
-        val live = BengaliLiveSpeechEngine(
+        Log.i(TAG, "Starting Google Speech Recognition engine; reconnectAttempt=$reconnectAttempts")
+        val live = GoogleSpeechRecognitionEngine(
             context = applicationContext,
             onPartial = { text -> publish(EVENT_PARTIAL, text) },
             onSpeechStarted = { publish(EVENT_SPEECH_STARTED, "") },
