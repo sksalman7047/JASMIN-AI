@@ -51,7 +51,7 @@ class OfflineWhisperRecognitionEngine(
         private const val MODEL_URL = "https://huggingface.co/ggerganov/whisper.cpp/resolve/fb5ed9369c26eaf08392504d8446da431e0fffb9/ggml-tiny.bin?download=true"
         private const val MODEL_SHA256 = "be07e048e1e599ad46341c8d2a135645097a538221678b7acdd1b1919c6e1b21"
         private const val SPEECH_RMS_MIN = 360.0
-        private const val END_SILENCE_MS = 550L
+        private const val END_SILENCE_MS = 650L
         private const val MAX_UTTERANCE_MS = 10_000L
     }
 
@@ -72,7 +72,7 @@ class OfflineWhisperRecognitionEngine(
         try {
             val modelFile = ensureModelFile()
             onStatus("LOADING OFFLINE VOICE MODEL...")
-            model = Whisper.loadModel(appContext, modelFile.absolutePath)
+            model = withContext(Dispatchers.IO) { Whisper.loadModel(appContext, modelFile.absolutePath) }
             if (!running.get()) { model?.let { Whisper.releaseModel(it) }; model = null; return }
             val minBuffer = AudioRecord.getMinBufferSize(
                 SAMPLE_RATE, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT
@@ -218,7 +218,7 @@ class OfflineWhisperRecognitionEngine(
                 }
                 val rms = sqrt(sum / count)
                 val now = android.os.SystemClock.elapsedRealtime()
-                val threshold = maxOf(SPEECH_RMS_MIN, noiseFloor * 2.7)
+                val threshold = maxOf(SPEECH_RMS_MIN, noiseFloor * 2.0)
                 val voiceFrame = rms > threshold
 
                 if (utterance == null) {
@@ -274,28 +274,39 @@ class OfflineWhisperRecognitionEngine(
         for (pcm in utteranceChannel) {
             val now = android.os.SystemClock.elapsedRealtime()
             val wav = File(appContext.cacheDir, "jasmin-utterance-$now.wav")
+            var finalDelivered = false
             try {
                 writeWav(wav, pcm)
                 onStatus("PROCESSING SPEECH — MICROPHONE REMAINS ACTIVE...")
                 val loaded = model ?: throw IllegalStateException("Offline model is not loaded")
                 val startedAt = android.os.SystemClock.elapsedRealtime()
                 Log.i(TAG, "Whisper decode started: audioBytes=${pcm.size}")
-                val result = Whisper.transcribe(
-                    loaded, wav.absolutePath,
-                    WhisperConfig(language = "auto", threads = 4, printTimestamps = false)
-                )
-                Log.i(TAG, "Whisper transcription took ${android.os.SystemClock.elapsedRealtime() - startedAt} ms")
+                val result = withContext(Dispatchers.IO) {
+                    Whisper.transcribe(
+                        loaded, wav.absolutePath,
+                        WhisperConfig(language = "auto", threads = 4, printTimestamps = false)
+                    )
+                }
+                val elapsed = android.os.SystemClock.elapsedRealtime() - startedAt
+                Log.i(TAG, "Whisper transcription took ${elapsed} ms")
                 val text = result.text.trim()
-                Log.i(TAG, "Whisper result: chars=${text.length}, elapsedMs=${android.os.SystemClock.elapsedRealtime() - startedAt}")
-                if (text.isNotBlank()) onFinal(text) else onStatus("VOICE NOT CLEAR — PLEASE TRY AGAIN")
+                Log.i(TAG, "Whisper result: chars=${text.length}, elapsedMs=$elapsed")
+                if (text.isNotBlank()) {
+                    finalDelivered = true
+                    onFinal(text)
+                } else {
+                    onStatus("VOICE NOT CLEAR — PLEASE TRY AGAIN")
+                }
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
                 Log.e(TAG, "Offline transcription failed", e)
-                onStatus("VOICE RECOGNITION RETRYING...")
+                onStatus("VOICE RECOGNITION FAILED — PLEASE TRY AGAIN")
             } finally {
                 wav.delete()
-                if (running.get()) onStatus("LISTENING...")
+                // Do not broadcast LISTENING after a valid transcript: MainActivity may
+                // already be handling it and showing THINKING or SPEAKING.
+                if (running.get() && !finalDelivered) onStatus("LISTENING...")
             }
         }
     }
