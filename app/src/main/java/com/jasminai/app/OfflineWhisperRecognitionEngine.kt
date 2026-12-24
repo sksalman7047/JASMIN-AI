@@ -142,6 +142,7 @@ class OfflineWhisperRecognitionEngine(
                 throw IllegalStateException("Model download HTTP ${connection.responseCode}")
             }
             val expected = connection.contentLengthLong
+            val digest = MessageDigest.getInstance("SHA-256")
             connection.inputStream.use { input ->
                 FileOutputStream(temp).use { output ->
                     val buffer = ByteArray(64 * 1024)
@@ -152,6 +153,7 @@ class OfflineWhisperRecognitionEngine(
                         val count = input.read(buffer)
                         if (count < 0) break
                         output.write(buffer, 0, count)
+                        digest.update(buffer, 0, count)
                         total += count
                         if (expected > 0) {
                             val percent = ((total * 100) / expected).toInt()
@@ -165,6 +167,8 @@ class OfflineWhisperRecognitionEngine(
                 }
             }
             if (temp.length() < 100_000_000L) throw IllegalStateException("Downloaded voice model is incomplete")
+            val actualSha = digest.digest().joinToString("") { "%02x".format(it) }
+            if (!actualSha.equals(MODEL_SHA256, true)) throw IllegalStateException("Offline voice model checksum mismatch")
             if (target.exists()) target.delete()
             if (!temp.renameTo(target)) throw IllegalStateException("Could not save offline voice model")
             target
