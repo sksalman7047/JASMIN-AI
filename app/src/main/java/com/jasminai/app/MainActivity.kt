@@ -915,9 +915,9 @@ private fun JasminScreen(
                 status = "BACKEND CONNECTION ERROR"
                 jasminState = JasminState.ERROR
             } else if (voiceEnabled) {
-                status = "JASMIN IS SPEAKING"
-                jasminState = JasminState.SPEAKING
-                speaking = true
+                status = "JASMIN IS THINKING"
+                jasminState = JasminState.THINKING
+                speaking = false
 
                 val ttsStartedAt = SystemClock.elapsedRealtime()
                 Log.i("JASMIN_TIMING", "TTS request started")
@@ -932,7 +932,12 @@ private fun JasminScreen(
                     setLiveMicMuted(context, true)
                 }
                 // Sarah is the only voice output; never fall back to Android TTS.
-                val error = speakRequest(context, answer, playbackController)
+                val error = speakRequest(context, answer, playbackController) {
+                    speaking = true
+                    currentAssistantSpeech = answer
+                    status = "JASMIN IS SPEAKING"
+                    jasminState = JasminState.SPEAKING
+                }
                 Log.i("JASMIN_TIMING", "TTS playback finished after ${SystemClock.elapsedRealtime() - ttsStartedAt}ms")
 
                 speaking = false
@@ -3341,64 +3346,45 @@ private suspend fun visionRequest(imageBytes: ByteArray, question: String, gemin
         }
     }
 
-// FISH AUDIO SARAH TEXT TO SPEECH
+// FISH AUDIO SARAH STREAMING TEXT TO SPEECH
 
 private suspend fun speakRequest(
     context: Context,
     text: String,
-    playbackController: JasminPlaybackController? = null
+    playbackController: JasminPlaybackController? = null,
+    onPlaybackStarted: (() -> Unit)? = null
 ): String? {
-    val audioFile = try {
+    val streamUrl = try {
         withContext(Dispatchers.IO) {
             var connection: HttpURLConnection? = null
             try {
-                val url = URL(
-                    "${BuildConfig.JASMIN_API_BASE_URL.trimEnd('/')}/api/tts"
-                )
+                val url = URL("${BuildConfig.JASMIN_API_BASE_URL.trimEnd('/')}/api/tts/session")
                 val conn = url.openConnection() as HttpURLConnection
                 connection = conn
                 conn.requestMethod = "POST"
-                conn.connectTimeout = 20000
-                conn.readTimeout = 60000
+                conn.connectTimeout = 15000
+                conn.readTimeout = 20000
                 conn.doOutput = true
                 conn.setRequestProperty("Content-Type", "application/json")
-
-                val payload = org.json.JSONObject()
-                    .put("text", text)
-                    .toString()
-                    .toByteArray(Charsets.UTF_8)
-
+                val payload = org.json.JSONObject().put("text", text)
+                    .toString().toByteArray(Charsets.UTF_8)
                 conn.outputStream.use { it.write(payload) }
-
                 val statusCode = conn.responseCode
                 if (statusCode !in 200..299) {
-                    val detail = conn.errorStream
-                        ?.bufferedReader()
-                        ?.use { it.readText() }
-                        .orEmpty()
-                    throw IllegalStateException(
-                        "Fish Audio Sarah request failed ($statusCode): $detail"
-                    )
+                    val detail = conn.errorStream?.bufferedReader()?.use { it.readText() }.orEmpty()
+                    throw IllegalStateException("Fish Audio Sarah session failed ($statusCode): $detail")
                 }
-
-                val audioBytes = conn.inputStream.use { it.readBytes() }
-                Log.i("JASMIN_TIMING", "TTS audio downloaded: ${audioBytes.size} bytes")
-                if (audioBytes.isEmpty()) {
-                    throw IllegalStateException("Fish Audio returned empty audio.")
-                }
-
-                java.io.File(
-                    context.cacheDir,
-                    "jasmin-sarvam-${UUID.randomUUID()}.mp3"
-                ).apply {
-                    writeBytes(audioBytes)
-                }
+                val sessionId = org.json.JSONObject(
+                    conn.inputStream.bufferedReader().use { it.readText() }
+                ).optString("sessionId")
+                if (sessionId.isBlank()) throw IllegalStateException("Fish Audio returned no stream session.")
+                "${BuildConfig.JASMIN_API_BASE_URL.trimEnd('/')}/api/tts/stream/$sessionId"
             } finally {
                 connection?.disconnect()
             }
         }
     } catch (e: Exception) {
-        return "Fish Audio Sarah voice error: ${e.message ?: "Audio request failed"}"
+        return "Fish Audio Sarah voice error: ${e.message ?: "Could not start audio stream"}"
     }
 
     return withContext(Dispatchers.Main) {
@@ -3410,40 +3396,41 @@ private suspend fun speakRequest(
             if (!finished.compareAndSet(false, true)) return
             if (playbackController?.player === player) playbackController.player = null
             playbackController?.interruptPlayback = null
-            try {
-                player.release()
-            } catch (_: Exception) {
-            }
-            audioFile.delete()
+            try { player.release() } catch (_: Exception) {}
             if (!playbackResult.isCompleted) playbackResult.complete(result)
         }
 
         try {
             playbackController?.player = player
             playbackController?.interruptPlayback = {
-                Log.i("JASMIN_VOICE", "Playback interrupted by user speech")
+                Log.i("JASMIN_VOICE", "Sarah stream interrupted by user speech")
                 finish("__INTERRUPTED__")
             }
 
-            player.setDataSource(audioFile.absolutePath)
+            player.setAudioAttributes(
+                android.media.AudioAttributes.Builder()
+                    .setUsage(android.media.AudioAttributes.USAGE_MEDIA)
+                    .setContentType(android.media.AudioAttributes.CONTENT_TYPE_SPEECH)
+                    .build()
+            )
+            player.setDataSource(streamUrl)
             player.setOnPreparedListener { mediaPlayer ->
-                Log.i("JASMIN_TIMING", "MediaPlayer prepared; audio playback starts")
-                mediaPlayer.start()
+                if (!finished.get()) {
+                    Log.i("JASMIN_TIMING", "Sarah stream buffered; playback starts")
+                    onPlaybackStarted?.invoke()
+                    mediaPlayer.start()
+                }
             }
-            player.setOnCompletionListener {
-                finish(null)
-            }
+            player.setOnCompletionListener { finish(null) }
             player.setOnErrorListener { _, what, extra ->
-                finish("Fish Audio audio playback failed ($what/$extra).")
+                finish("Fish Audio Sarah stream playback failed ($what/$extra).")
                 true
             }
             player.prepareAsync()
 
-            withTimeout(120000) {
-                playbackResult.await()
-            }
+            withTimeout(120000) { playbackResult.await() }
         } catch (e: Exception) {
-            finish("Fish Audio playback error: ${e.message ?: "Could not play audio"}")
+            finish("Fish Audio Sarah playback error: ${e.message ?: "Could not play audio"}")
             playbackResult.await()
         }
     }
