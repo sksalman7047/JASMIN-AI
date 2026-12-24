@@ -118,7 +118,7 @@ private suspend fun streamVoiceReply(
         .writeTimeout(15, java.util.concurrent.TimeUnit.SECONDS)
         .build()
     val minBuffer = android.media.AudioTrack.getMinBufferSize(
-        22050, android.media.AudioFormat.CHANNEL_OUT_MONO,
+        24000, android.media.AudioFormat.CHANNEL_OUT_MONO,
         android.media.AudioFormat.ENCODING_PCM_16BIT
     )
     if (minBuffer <= 0) {
@@ -128,7 +128,7 @@ private suspend fun streamVoiceReply(
     }
     val track = try {
         android.media.AudioTrack(
-            android.media.AudioManager.STREAM_MUSIC, 22050,
+            android.media.AudioManager.STREAM_MUSIC, 24000,
             android.media.AudioFormat.CHANNEL_OUT_MONO,
             android.media.AudioFormat.ENCODING_PCM_16BIT,
             maxOf(minBuffer * 2, 8192), android.media.AudioTrack.MODE_STREAM
