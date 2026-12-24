@@ -249,37 +249,39 @@ app.post("/api/chat/stream", async (req, res) => {
 
 app.post("/api/tts", async (req, res) => {
   try {
-    const requestAi = getRequestGeminiClient(req);
-    if (!requestAi) return res.status(401).json({ error: "Google Gemini API Key is required." });
     const text = String(req.body?.text || "").trim();
     if (!text || text.length > 2500) return res.status(400).json({ error: "Text must be 1-2500 characters." });
-    const startedAt = Date.now();
-    const interaction = await requestAi.interactions.create({
-      model: process.env.GEMINI_TTS_MODEL || "gemini-3.8-flash-tts",
-      input: [{
-        type: "user_input",
-        content: [{
-          type: "text",
-          text,
-          annotations: [{
-            type: "speech_metadata",
-            style: "Warm, natural, friendly female assistant voice. Clear pronunciation, conversational pace, gentle emotional expression."
-          }]
-        }]
-      }],
-      response_format: { type: "audio" },
-      generation_config: { speech_config: [{ voice: process.env.GEMINI_TTS_VOICE || "Sulafat" }] }
+    const fishKey = String(process.env.FISH_AUDIO_API_KEY || "").trim();
+    if (!fishKey) return res.status(503).json({ error: "Fish Audio API key is not configured." });
+
+    const response = await fetch("https://api.fish.audio/v1/tts", {
+      method: "POST",
+      headers: {
+        "Authorization": `Bearer ${fishKey}`,
+        "Content-Type": "application/json",
+        "model": "s3-pro-free"
+      },
+      body: JSON.stringify({
+        text,
+        reference_id: "933563129e564b19a115bedd57b7406a",
+        format: "mp3"
+      })
     });
-    const encoded = interaction.output_audio?.data;
-    if (!encoded) throw new Error("Gemini TTS returned no audio.");
-    const audio = Buffer.from(encoded, "base64");
-    console.log("Gemini TTS timing", { totalMs: Date.now() - startedAt, audioBytes: audio.length });
-    res.setHeader("Content-Type", "audio/wav");
+
+    if (!response.ok) {
+      const detail = await response.text();
+      console.error("Fish Audio TTS error", { status: response.status, detail: detail.slice(0, 500) });
+      return res.status(response.status === 429 ? 429 : 502).json({ error: "Fish Audio voice generation failed. Check API key, voice ID, and free-tier limits." });
+    }
+
+    const audio = Buffer.from(await response.arrayBuffer());
+    if (!audio.length) return res.status(502).json({ error: "Fish Audio returned empty audio." });
+    res.setHeader("Content-Type", "audio/mpeg");
     res.setHeader("Cache-Control", "no-store");
     res.send(audio);
   } catch (error) {
-    console.error("Gemini TTS error", { message: error?.message || String(error), status: error?.status, code: error?.code });
-    res.status(502).json({ error: "Gemini voice generation failed. Check API key, model access, and quota." });
+    console.error("Fish Audio TTS error", { message: error?.message || String(error) });
+    res.status(502).json({ error: "Fish Audio voice generation failed." });
   }
 });
 
@@ -336,37 +338,46 @@ httpServer.on("upgrade", (request, socket, head) => {
     const synthesizeSegment = async segment => {
       const clean = String(segment || "").trim();
       if (!clean || closed) return;
+      const fishKey = String(process.env.FISH_AUDIO_API_KEY || "").trim();
+      if (!fishKey) throw new Error("Fish Audio API key is not configured.");
+
       ttsRequestCount += 1;
-      const stream = await voiceAi.interactions.create({
-        model: process.env.GEMINI_TTS_MODEL || "gemini-3.8-flash-tts",
-        input: [{
-          type: "user_input",
-          content: [{
-            type: "text",
-            text: clean,
-            annotations: [{
-              type: "speech_metadata",
-              style: "Warm, natural, friendly female assistant voice. Clear Bengali, Hindi or Indian English pronunciation. Conversational pace, gentle emotional expression. Do not add words."
-            }]
-          }]
-        }],
-        response_format: { type: "audio", mime_type: "audio/l16", sample_rate: 24000 },
-        generation_config: { speech_config: [{ voice: process.env.GEMINI_TTS_VOICE || "Sulafat" }] },
-        stream: true
+      const response = await fetch("https://api.fish.audio/v1/tts", {
+        method: "POST",
+        headers: {
+          "Authorization": `Bearer ${fishKey}`,
+          "Content-Type": "application/json",
+          "model": "s3-pro-free"
+        },
+        body: JSON.stringify({
+          text: clean,
+          reference_id: "933563129e564b19a115bedd57b7406a",
+          format: "pcm",
+          sample_rate: 24000,
+          latency: "low"
+        })
       });
 
-      for await (const event of stream) {
-        if (closed) break;
-        if (event.event_type !== "step.delta" || event.delta?.type !== "audio" || !event.delta.data) continue;
-        const pcm = Buffer.from(event.delta.data, "base64");
-        if (!pcm.length) continue;
-        if (firstTtsAudioMs === null) {
-          firstTtsAudioMs = Date.now() - startedAt;
-          console.log("Gemini voice first audio timing", { firstGeminiTokenMs, firstTtsAudioMs, ttsRequestCount });
-        }
-        audioChunkCount += 1;
-        totalAudioBytes += pcm.length;
-        if (client.readyState === WebSocket.OPEN) client.send(pcm, { binary: true });
+      if (!response.ok) {
+        const detail = await response.text();
+        throw new Error(`Fish Audio TTS failed (${response.status}): ${detail.slice(0, 300)}`);
+      }
+
+      const pcm = Buffer.from(await response.arrayBuffer());
+      if (!pcm.length) throw new Error("Fish Audio returned empty audio.");
+      if (closed) return;
+      if (firstTtsAudioMs === null) {
+        firstTtsAudioMs = Date.now() - startedAt;
+        console.log("Fish Audio first audio timing", { firstGeminiTokenMs, firstTtsAudioMs, ttsRequestCount });
+      }
+      audioChunkCount += 1;
+      totalAudioBytes += pcm.length;
+
+      // Android AudioTrack consumes mono 24 kHz PCM16. Send bounded frames.
+      const frameBytes = 8192;
+      for (let offset = 0; offset < pcm.length && !closed; offset += frameBytes) {
+        if (client.readyState !== WebSocket.OPEN) break;
+        client.send(pcm.subarray(offset, Math.min(offset + frameBytes, pcm.length)));
       }
     };
 
@@ -428,7 +439,7 @@ httpServer.on("upgrade", (request, socket, head) => {
         await ttsQueue;
         if (closed) return;
         if (audioChunkCount === 0 || totalAudioBytes === 0) throw new Error("Gemini TTS completed without audio output.");
-        console.log("Gemini voice stream timing", {
+        console.log("Jasmin voice stream timing", {
           totalMs: Date.now() - startedAt,
           firstGeminiTokenMs,
           firstTtsAudioMs,
@@ -440,7 +451,7 @@ httpServer.on("upgrade", (request, socket, head) => {
         sendJson({ event: "done", text: fullText });
         if (client.readyState === WebSocket.OPEN) client.close(1000, "complete");
       } catch (error) {
-        console.error("Gemini voice stream error", { message: error?.message || String(error), status: error?.status, code: error?.code });
+        console.error("Jasmin voice stream error", { message: error?.message || String(error), status: error?.status, code: error?.code });
         sendJson({ event: "error", message: error?.message || "Gemini voice stream failed." });
         if (client.readyState === WebSocket.OPEN) client.close(1011, "voice stream error");
       }
