@@ -34,7 +34,7 @@ class JasminLiveMicService : Service() {
         const val EVENT_STOPPED = "stopped"
         private const val TAG = "JASMINLiveMicService"
         private const val MAX_RECONNECT_ATTEMPTS = 2
-        private const val MAX_MIC_RECOVERY_ATTEMPTS = 1
+        private const val MAX_MIC_RECOVERY_ATTEMPTS = 3
     }
 
     private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
