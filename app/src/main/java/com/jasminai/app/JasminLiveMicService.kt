@@ -36,7 +36,7 @@ class JasminLiveMicService : Service() {
     }
 
     private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
-    @Volatile private var engine: GoogleSpeechRecognitionEngine? = null
+    @Volatile private var engine: OfflineWhisperRecognitionEngine? = null
     @Volatile private var muted = false
     @Volatile private var userRequestedStop = false
     @Volatile private var reconnecting = false
@@ -90,8 +90,8 @@ class JasminLiveMicService : Service() {
             return
         }
 
-        Log.i(TAG, "Starting Google Speech Recognition engine; reconnectAttempt=$reconnectAttempts")
-        val live = GoogleSpeechRecognitionEngine(
+        Log.i(TAG, "Starting offline Whisper/AEC engine; reconnectAttempt=$reconnectAttempts")
+        val live = OfflineWhisperRecognitionEngine(
             context = applicationContext,
             onPartial = { text -> publish(EVENT_PARTIAL, text) },
             onSpeechStarted = { publish(EVENT_SPEECH_STARTED, "") },
