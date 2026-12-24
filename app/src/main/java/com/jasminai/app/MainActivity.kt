@@ -1032,39 +1032,20 @@ private fun JasminScreen(
                         } else if (message.startsWith("PROCESSING SPEECH")) jasminState = JasminState.THINKING
                     }
                     JasminLiveMicService.EVENT_SPEECH_STARTED -> {
-                        // Do not interrupt on raw microphone energy alone: speaker echo
-                        // also triggers this event. Wait for the transcript, then classify
-                        // it against the assistant's recent spoken text.
+                        // Raw microphone energy and partial transcripts are not reliable barge-in
+                        // signals on loudspeaker: they can be Jasmin's own voice. Final ASR text is
+                        // classified against the current/recent assistant speech before interruption.
                         Log.d("JASMIN_LIVE_ASR", "Speech activity detected; waiting for transcript echo check")
                     }
                     JasminLiveMicService.EVENT_PARTIAL -> {
                         val partial = intent.getStringExtra(JasminLiveMicService.EXTRA_TEXT).orEmpty().trim()
                         if (partial.isNotBlank()) {
                             partialSpeech = partial
-                            if (speaking && busy && partial.length >= 8 && !bargeInDetected) {
-                                val partialNormalized = partial.lowercase(Locale.ROOT)
-                                    .filter { it.isLetterOrDigit() || it.isWhitespace() }
-                                    .replace(Regex("\\s+"), " ").trim()
-                                val currentAssistant = currentAssistantSpeech.lowercase(Locale.ROOT)
-                                    .filter { it.isLetterOrDigit() || it.isWhitespace() }
-                                    .replace(Regex("\\s+"), " ").trim()
-                                val partialWords = partialNormalized.split(" ").filter { it.length >= 2 }.toSet()
-                                val assistantWords = currentAssistant.split(" ").filter { it.length >= 2 }.toSet()
-                                val overlap = if (partialWords.isEmpty()) 0f
-                                    else partialWords.intersect(assistantWords).size.toFloat() / partialWords.size
-                                val likelyEcho = currentAssistant.isNotBlank() && (
-                                    currentAssistant.contains(partialNormalized) ||
-                                    (currentAssistant.length >= 24 && partialNormalized.contains(currentAssistant.take(24))) ||
-                                    (partialWords.size >= 2 && overlap >= 0.72f)
-                                )
-                                if (!likelyEcho && partialWords.size >= 2) {
-                                    bargeInDetected = true
-                                    pendingBargeInText = partial
-                                    playbackController.stop()
-                                    status = "JASMIN STOPPED — LISTENING TO YOU"
-                                    Log.i("JASMIN_LIVE_ASR", "Interrupted TTS from non-echo partial transcript")
-                                }
-                            }
+                            // Do not interrupt TTS from partial transcripts. With loudspeaker playback,
+                            // Android SpeechRecognizer can transcribe Jasmin's own voice as partial text.
+                            // Wait for a final transcript and compare it with the assistant speech before
+                            // deciding whether this is a real user barge-in.
+                            Log.d("JASMIN_LIVE_ASR", "Partial transcript held for final echo classification")
                         }
                     }
                     JasminLiveMicService.EVENT_FINAL -> {
