@@ -1,6 +1,6 @@
 # Offline voice engine (experimental)
 
-This branch introduces a fully on-device speech-input path for Bengali, Hindi, and English.
+This branch introduces a fully on-device speech-input path for Bengali, Hindi, and English. Hindi speech is explicitly in scope; Whisper language detection is set to automatic.
 
 ## Pipeline
 
