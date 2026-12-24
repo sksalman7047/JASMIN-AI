@@ -637,8 +637,6 @@ private fun JasminScreen(
             val normalizedDigits = message.map { ch -> when (ch) { '০' -> '0'; '১' -> '1'; '২' -> '2'; '৩' -> '3'; '৪' -> '4'; '৫' -> '5'; '৬' -> '6'; '৭' -> '7'; '৮' -> '8'; '৯' -> '9'; else -> ch } }.joinToString("")
             val alarmMatch = Regex("""(?:set an alarm|set alarm|alarm|অ্যালার্ম|এলার্ম)\s*(?:for|at|দাও|দিয়ে দাও)?\s*(\d{1,2})(?::(\d{2}))?\s*(am|pm)?""", RegexOption.IGNORE_CASE).find(normalizedDigits)
 
-            var streamedVoiceUsed = false
-            var streamedVoiceResult: VoiceStreamResult? = null
             val answer = when {
                 callMatch != null && !callAssistantEnabled -> "Call Assistant বন্ধ আছে। Three dots থেকে এটি চালু করো।"
 
@@ -886,38 +884,14 @@ private fun JasminScreen(
                     if (JasminNotificationListenerService.performMediaAction(context, "previous")) "Went to the previous track." else "No active media session was available."
                 }
 
-                else -> if (voiceEnabled) {
-                    status = "JASMIN IS THINKING"
-                    jasminState = JasminState.THINKING
-                    speaking = false
-                    val result = streamVoiceReply(
-                        message,
-                        conversationHistory.dropLast(1),
-                        savedMemory,
-                        geminiApiKey,
-                        playbackController,
-                        onText = { partial ->
-                            currentAssistantSpeech = partial
-                            lastAssistantSpeech = partial
-                        },
-                        onAudioStarted = {
-                            speaking = true
-                            status = "JASMIN IS SPEAKING"
-                            jasminState = JasminState.SPEAKING
-                        }
-                    )
-                    if (result.error != null && result.error != "__INTERRUPTED__") {
-                        Log.w("JASMIN_STREAM_TTS", "Live voice stream unavailable; using fallback voice: " + result.error)
-                        currentAssistantSpeech = ""
+                else -> {
+                    if (voiceEnabled) {
+                        status = "JASMIN IS THINKING"
+                        jasminState = JasminState.THINKING
                         speaking = false
-                        if (result.text.isNotBlank()) result.text
-                        else chatRequest(message, conversationHistory.dropLast(1), savedMemory, geminiApiKey)
-                    } else {
-                        streamedVoiceUsed = true
-                        streamedVoiceResult = result
-                        result.text
                     }
-                } else chatRequest(message, conversationHistory.dropLast(1), savedMemory, geminiApiKey)
+                    chatRequest(message, conversationHistory.dropLast(1), savedMemory, geminiApiKey)
+                }
             }
 
             conversationHistory.add(ChatLine(false, answer))
@@ -942,11 +916,8 @@ private fun JasminScreen(
                 currentAssistantSpeech = answer
                 lastAssistantSpeech = answer
                 assistantSpeechFinishedAt = 0L
-                val error = if (streamedVoiceUsed) {
-                    streamedVoiceResult?.error
-                } else {
-                    speakRequest(context, answer, playbackController)
-                }
+                // All spoken replies use Fish Audio Sarah MP3 playback. No Android TTS fallback.
+                val error = speakRequest(context, answer, playbackController)
                 Log.i("JASMIN_TIMING", "TTS playback finished after ${SystemClock.elapsedRealtime() - ttsStartedAt}ms")
 
                 speaking = false
@@ -3338,7 +3309,7 @@ private suspend fun visionRequest(imageBytes: ByteArray, question: String, gemin
         }
     }
 
-// SARVAM TEXT TO SPEECH
+// FISH AUDIO SARAH TEXT TO SPEECH
 
 private suspend fun speakRequest(
     context: Context,
@@ -3374,14 +3345,14 @@ private suspend fun speakRequest(
                         ?.use { it.readText() }
                         .orEmpty()
                     throw IllegalStateException(
-                        "Sarvam voice request failed ($statusCode): $detail"
+                        "Fish Audio Sarah request failed ($statusCode): $detail"
                     )
                 }
 
                 val audioBytes = conn.inputStream.use { it.readBytes() }
                 Log.i("JASMIN_TIMING", "TTS audio downloaded: ${audioBytes.size} bytes")
                 if (audioBytes.isEmpty()) {
-                    throw IllegalStateException("Sarvam returned empty audio.")
+                    throw IllegalStateException("Fish Audio returned empty audio.")
                 }
 
                 java.io.File(
@@ -3395,7 +3366,7 @@ private suspend fun speakRequest(
             }
         }
     } catch (e: Exception) {
-        return "Sarvam voice error: ${e.message ?: "Audio request failed"}"
+        return "Fish Audio Sarah voice error: ${e.message ?: "Audio request failed"}"
     }
 
     return withContext(Dispatchers.Main) {
@@ -3431,7 +3402,7 @@ private suspend fun speakRequest(
                 finish(null)
             }
             player.setOnErrorListener { _, what, extra ->
-                finish("Sarvam audio playback failed ($what/$extra).")
+                finish("Fish Audio audio playback failed ($what/$extra).")
                 true
             }
             player.prepareAsync()
@@ -3440,7 +3411,7 @@ private suspend fun speakRequest(
                 playbackResult.await()
             }
         } catch (e: Exception) {
-            finish("Sarvam playback error: ${e.message ?: "Could not play audio"}")
+            finish("Fish Audio playback error: ${e.message ?: "Could not play audio"}")
             playbackResult.await()
         }
     }
