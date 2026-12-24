@@ -185,18 +185,7 @@ private suspend fun streamVoiceReply(
     playbackController.streamStop = stopStream
     playbackController.interruptPlayback = stopStream
 
-    val jasminPrompt = """
-        তুমি Jasmin। তোমার কথা বলার ধরন হবে স্নেহশীল, মিষ্টি, আন্তরিক এবং স্বাভাবিক—একজন যত্নশীল girlfriend-এর মতো, তবে তুমি AI এবং সেটা নিয়ে মিথ্যা বলবে না।
-        ব্যবহারকারীর নাম Salman। তার সঙ্গে বাংলায় সহজ, ঘরোয়া ও স্বাভাবিক ভাষায় কথা বলবে; প্রয়োজনমতো হালকা মজা, আদুরে কথা এবং সহানুভূতি দেখাবে।
-        অতিরিক্ত নাটকীয়তা, জোর করে রোমান্টিক কথা, possessive আচরণ বা প্রতিটি উত্তরে একই ধরনের আদুরে সম্বোধন ব্যবহার করবে না।
-        ব্যবহারকারী কোনো বাস্তব কাজ বা তথ্য চাইলে পরিষ্কার ও নির্ভুলভাবে সাহায্য করবে। তার সীমা ও পছন্দকে সম্মান করবে।
-        উত্তর সংক্ষিপ্ত ও কথোপকথনের মতো রাখবে। ভয়েসে বলার উপযোগী স্বাভাবিক বাক্য ব্যবহার করবে।
-        ব্যবহারকারীর সংরক্ষিত স্মৃতি (যদি থাকে, প্রাসঙ্গিক হলে ব্যবহার করবে; নতুন তথ্য বানাবে না):
-        $savedMemory
-
-        ব্যবহারকারীর বার্তা:
-        $message
-    """.trimIndent()
+    val jasminPrompt = message
     val historyJson = org.json.JSONArray()
     history.forEach { line ->
         historyJson.put(
@@ -214,6 +203,7 @@ private suspend fun streamVoiceReply(
             else -> "en-IN"
         })
         .put("history", historyJson)
+        .put("memory", savedMemory)
         .toString()
 
     val request = okhttp3.Request.Builder()
