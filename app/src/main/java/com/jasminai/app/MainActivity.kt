@@ -900,7 +900,7 @@ private fun JasminScreen(
                     status = "JASMIN IS THINKING"
                     jasminState = JasminState.THINKING
                     speaking = false
-                    val result = streamVoiceReply(
+                    val result = try { withTimeout(40_000L) { streamVoiceReply(
                         message,
                         conversationHistory.dropLast(1),
                         savedMemory,
@@ -915,7 +915,9 @@ private fun JasminScreen(
                             status = "JASMIN IS SPEAKING"
                             jasminState = JasminState.SPEAKING
                         }
-                    )
+                    ) } } catch (e: kotlinx.coroutines.TimeoutCancellationException) {
+                        VoiceStreamResult("", "Voice response timed out after 40 seconds.")
+                    }
                     if (result.error != null && result.error != "__INTERRUPTED__") {
                         Log.w("JASMIN_STREAM_TTS", "Live voice stream unavailable; using Android local TTS: " + result.error)
                         val normalizedError = result.error.lowercase(Locale.ROOT)
@@ -1114,6 +1116,11 @@ private fun JasminScreen(
                             speaking && busy -> {
                                 bargeInDetected = true; pendingBargeInText = spoken
                                 playbackController.stop(); status = "JASMIN STOPPED — LISTENING TO YOU"
+                            }
+                            busy && !speaking -> {
+                                // Keep the latest user utterance while the current reply is still being prepared.
+                                pendingBargeInText = spoken
+                                Log.i("JASMIN_LIVE_ASR", "Queued user speech received while assistant was thinking")
                             }
                             !busy -> {
                                 bargeInDetected = false
@@ -3275,7 +3282,7 @@ private suspend fun chatRequest(
 
             conn.requestMethod = "POST"
             conn.connectTimeout = 20000
-            conn.readTimeout = 90000
+            conn.readTimeout = 45000
             conn.doOutput = true
             conn.setRequestProperty(
                 "Content-Type",
