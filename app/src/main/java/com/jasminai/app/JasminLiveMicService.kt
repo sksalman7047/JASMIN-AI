@@ -33,6 +33,7 @@ class JasminLiveMicService : Service() {
         const val EVENT_STOPPED = "stopped"
         private const val TAG = "JASMINLiveMicService"
         private const val MAX_RECONNECT_ATTEMPTS = 2
+        private const val MAX_MIC_RECOVERY_ATTEMPTS = 1
     }
 
     private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
@@ -131,22 +132,25 @@ class JasminLiveMicService : Service() {
             return
         }
 
+        val micFailure = message.startsWith("MIC ERROR", true)
         val retryable = message.startsWith("VOICE NETWORK ERROR", true) ||
             message.contains("connection closed", true) ||
             message.contains("connection timed out", true) ||
             message.contains("provider did not become ready", true) ||
             message.startsWith("MIC ERROR: AUDIO_READ_", true) ||
             message.startsWith("MIC ERROR: AUDIO_CAPTURE", true)
+        val retryLimit = if (micFailure) MAX_MIC_RECOVERY_ATTEMPTS else MAX_RECONNECT_ATTEMPTS
 
-        if (retryable && reconnectAttempts < MAX_RECONNECT_ATTEMPTS && !reconnecting) {
+        if (retryable && reconnectAttempts < retryLimit && !reconnecting) {
             reconnectAttempts += 1
             reconnecting = true
-            Log.w(TAG, "Recoverable microphone failure; reconnect attempt $reconnectAttempts/$MAX_RECONNECT_ATTEMPTS: $message")
-            publish(EVENT_STATUS, "RECONNECTING MICROPHONE...")
+            Log.w(TAG, "Recoverable microphone failure; reconnect attempt $reconnectAttempts/$retryLimit: $message")
+            publish(EVENT_STATUS, "RECOVERING MICROPHONE AFTER AUDIO ERROR...")
             engine = null
             try { failedEngine.stop() } catch (e: Exception) { Log.w(TAG, "Old microphone engine cleanup failed", e) }
             serviceScope.launch {
-                delay(500L * reconnectAttempts)
+                // Give Android time to release the dead AudioRecord session before creating another.
+                delay(if (micFailure) 1500L else 500L * reconnectAttempts)
                 if (userRequestedStop || engine != null) {
                     reconnecting = false
                     return@launch
