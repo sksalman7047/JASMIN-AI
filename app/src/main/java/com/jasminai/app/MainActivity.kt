@@ -1032,10 +1032,14 @@ private fun JasminScreen(
                         } else if (message.startsWith("PROCESSING SPEECH")) jasminState = JasminState.THINKING
                     }
                     JasminLiveMicService.EVENT_SPEECH_STARTED -> {
-                        // Raw microphone energy and partial transcripts are not reliable barge-in
-                        // signals on loudspeaker: they can be Jasmin's own voice. Final ASR text is
-                        // classified against the current/recent assistant speech before interruption.
-                        Log.d("JASMIN_LIVE_ASR", "Speech activity detected; waiting for transcript echo check")
+                        // This event is emitted by the AudioRecord pipeline only when Android AEC
+                        // is attached and enabled on this exact microphone session.
+                        if (speaking && busy && !bargeInDetected) {
+                            bargeInDetected = true
+                            playbackController.stop()
+                            status = "JASMIN STOPPED — LISTENING TO YOU"
+                            Log.i("JASMIN_LIVE_ASR", "AEC-backed speech onset interrupted TTS")
+                        }
                     }
                     JasminLiveMicService.EVENT_PARTIAL -> {
                         val partial = intent.getStringExtra(JasminLiveMicService.EXTRA_TEXT).orEmpty().trim()
@@ -1068,7 +1072,7 @@ private fun JasminScreen(
                             (spokenWords.size >= 3 && wordOverlap >= 0.72f)
                         )
                         val stop = normalized == "stop" || normalized.startsWith("stop ") ||
-                            normalized in setOf("বন্ধ", "থামো", "থাম", "কথা বলব না", "কথা বলবো না")
+                            normalized in setOf("বন্ধ", "থামো", "থাম", "কথা বলব না", "কথা বলবো না", "रुको", "रुकिए", "रुक जाओ", "बंद करो")
                         when {
                             echo -> Log.d("JASMIN_LIVE_ASR", "Ignored probable speaker echo")
                             stop -> {
