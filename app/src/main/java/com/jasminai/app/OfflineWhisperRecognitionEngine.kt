@@ -26,6 +26,7 @@ import java.io.File
 import java.io.FileOutputStream
 import java.net.HttpURLConnection
 import java.net.URL
+import java.security.MessageDigest
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.math.sqrt
 
@@ -46,7 +47,7 @@ class OfflineWhisperRecognitionEngine(
         private const val TAG = "JASMIN_OFFLINE_ASR"
         private const val SAMPLE_RATE = 16_000
         private const val MODEL_NAME = "ggml-base.bin"
-        private const val MODEL_URL = "https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-base.bin?download=true"
+        private const val MODEL_URL = "https://huggingface.co/ggerganov/whisper.cpp/resolve/5359861c739e955e79d9a303bcbc70fb988958b1/ggml-base.bin?download=true"\n        private const val MODEL_SHA256 = "60ed5bc3dd14eea856493d334349b405782ddcaf0028d4b5df4088345fba2efe"
         private const val SPEECH_RMS_MIN = 520.0
         private const val END_SILENCE_MS = 850L
         private const val MAX_UTTERANCE_MS = 20_000L
