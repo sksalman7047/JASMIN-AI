@@ -37,4 +37,4 @@ export function buildAssistantInstruction({ memory = "", history = [], mode = "c
 export function createAssistantRequest({ history, message, memory, mode = "chat" }) {
   return { contents: normalizeConversation(history, message), systemInstruction: buildAssistantInstruction({ memory, history, mode }) };
 }
-export function createVoiceState() { return { provider: process.env.JASMIN_TTS_PROVIDER || "sarvam", fallback: "android-system-tts", interruptionSupported: true, supportedLanguages: ["bn-IN", "hi-IN", "en-IN"] }; }
+export function createVoiceState() { return { provider: process.env.JASMIN_TTS_PROVIDER || "gemini-3.8-flash-tts", fallback: "none", interruptionSupported: true, supportedLanguages: ["bn-IN", "hi-IN", "en-IN"] }; }
