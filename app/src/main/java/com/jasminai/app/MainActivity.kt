@@ -1045,14 +1045,20 @@ private fun JasminScreen(
                 when (intent.getStringExtra(JasminLiveMicService.EXTRA_TYPE)) {
                     JasminLiveMicService.EVENT_STATUS -> {
                         val message = intent.getStringExtra(JasminLiveMicService.EXTRA_TEXT).orEmpty()
-                        status = message
+                        val criticalMicStatus = message.startsWith("MIC ERROR") ||
+                            message.startsWith("VOICE ERROR") || message.startsWith("AUDIO ROUTING WARNING")
+                        if (!busy && !speaking || criticalMicStatus || message == "MICROPHONE MUTED") {
+                            status = message
+                        }
                         if (message == "MICROPHONE MUTED") microphoneMuted = true
-                        else if (message.equals("LISTENING...", true)) microphoneMuted = false
-                        if (message.equals("LISTENING...", true) || message.startsWith("HEARING YOUR VOICE")) {
+                        else if (message.equals("LISTENING...", true) && !busy && !speaking) microphoneMuted = false
+                        if ((message.equals("LISTENING...", true) || message.startsWith("HEARING YOUR VOICE")) && !busy && !speaking) {
                             listening = true; liveMicActive = true; jasminState = JasminState.LISTENING
-                        } else if (message.startsWith("MIC ERROR") || message.startsWith("VOICE ERROR")) {
+                        } else if (criticalMicStatus) {
                             listening = false; jasminState = JasminState.ERROR; speechRecognizerError = message
-                        } else if (message.startsWith("PROCESSING SPEECH")) jasminState = JasminState.THINKING
+                        } else if (message.startsWith("PROCESSING SPEECH") && !busy && !speaking) {
+                            listening = false; jasminState = JasminState.THINKING
+                        }
                     }
                     JasminLiveMicService.EVENT_SPEECH_STARTED -> {
                         // This event is emitted by the AudioRecord pipeline only when Android AEC
@@ -1109,7 +1115,13 @@ private fun JasminScreen(
                                 bargeInDetected = true; pendingBargeInText = spoken
                                 playbackController.stop(); status = "JASMIN STOPPED — LISTENING TO YOU"
                             }
-                            !busy -> { bargeInDetected = false; latestSend.value(spoken) }
+                            !busy -> {
+                                bargeInDetected = false
+                                listening = false
+                                jasminState = JasminState.THINKING
+                                status = "VOICE RECEIVED — JASMIN IS THINKING"
+                                latestSend.value(spoken)
+                            }
                         }
                     }
                     JasminLiveMicService.EVENT_ERROR -> {
