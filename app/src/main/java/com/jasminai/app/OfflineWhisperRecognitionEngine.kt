@@ -1,0 +1,287 @@
+package com.jasminai.app
+
+import android.content.Context
+import android.media.AudioFormat
+import android.media.AudioRecord
+import android.media.MediaRecorder
+import android.media.audiofx.AcousticEchoCanceler
+import android.media.audiofx.NoiseSuppressor
+import android.util.Log
+import dev.ffmpegkit.whisper.Whisper
+import dev.ffmpegkit.whisper.WhisperConfig
+import dev.ffmpegkit.whisper.WhisperModel
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import java.io.BufferedOutputStream
+import java.io.ByteArrayOutputStream
+import java.io.File
+import java.io.FileOutputStream
+import java.net.HttpURLConnection
+import java.net.URL
+import java.util.concurrent.atomic.AtomicBoolean
+import kotlin.math.sqrt
+
+/**
+ * Fully on-device multilingual ASR. AudioRecord owns the capture session so
+ * Android AEC/NS can be attached to the exact session used for recognition.
+ * Whisper only transcribes completed utterances; VAD handles speech onset.
+ */
+class OfflineWhisperRecognitionEngine(
+    context: Context,
+    private val onPartial: (String) -> Unit,
+    private val onSpeechStarted: () -> Unit,
+    private val onFinal: (String) -> Unit,
+    private val onStatus: (String) -> Unit,
+    private val onFatalError: (String) -> Unit
+) {
+    companion object {
+        private const val TAG = "JASMIN_OFFLINE_ASR"
+        private const val SAMPLE_RATE = 16_000
+        private const val MODEL_NAME = "ggml-base.bin"
+        private const val MODEL_URL = "https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-base.bin?download=true"
+        private const val SPEECH_RMS_MIN = 520.0
+        private const val END_SILENCE_MS = 850L
+        private const val MAX_UTTERANCE_MS = 20_000L
+    }
+
+    private val appContext = context.applicationContext
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val running = AtomicBoolean(false)
+    @Volatile private var muted = false
+    @Volatile private var recorder: AudioRecord? = null
+    @Volatile private var echoCanceler: AcousticEchoCanceler? = null
+    @Volatile private var noiseSuppressor: NoiseSuppressor? = null
+    @Volatile private var model: WhisperModel? = null
+    @Volatile private var aecEnabled = false
+
+    suspend fun start() {
+        if (!running.compareAndSet(false, true)) return
+        try {
+            val modelFile = ensureModelFile()
+            onStatus("LOADING OFFLINE VOICE MODEL...")
+            model = Whisper.loadModel(appContext, modelFile.absolutePath)
+            val minBuffer = AudioRecord.getMinBufferSize(
+                SAMPLE_RATE, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT
+            )
+            if (minBuffer <= 0) throw IllegalStateException("Unsupported microphone sample rate")
+            val audio = AudioRecord(
+                MediaRecorder.AudioSource.VOICE_COMMUNICATION,
+                SAMPLE_RATE,
+                AudioFormat.CHANNEL_IN_MONO,
+                AudioFormat.ENCODING_PCM_16BIT,
+                maxOf(minBuffer * 2, SAMPLE_RATE)
+            )
+            if (audio.state != AudioRecord.STATE_INITIALIZED) {
+                audio.release()
+                throw IllegalStateException("AudioRecord initialization failed")
+            }
+            recorder = audio
+            if (AcousticEchoCanceler.isAvailable()) {
+                echoCanceler = AcousticEchoCanceler.create(audio.audioSessionId)?.also {
+                    it.enabled = true
+                    aecEnabled = it.enabled
+                }
+            }
+            if (NoiseSuppressor.isAvailable()) {
+                noiseSuppressor = NoiseSuppressor.create(audio.audioSessionId)?.also { it.enabled = true }
+            }
+            audio.startRecording()
+            if (audio.recordingState != AudioRecord.RECORDSTATE_RECORDING) {
+                throw IllegalStateException("Microphone did not enter recording state")
+            }
+            onStatus(if (aecEnabled) "LISTENING... (ECHO CANCELLATION ON)" else "LISTENING... (DEVICE AEC UNAVAILABLE)")
+            scope.launch { captureLoop(audio) }
+        } catch (e: Exception) {
+            running.set(false)
+            cleanupAudio()
+            model?.let { Whisper.releaseModel(it) }
+            model = null
+            Log.e(TAG, "Offline voice engine startup failed", e)
+            onFatalError("OFFLINE VOICE START FAILED: ${e.message ?: e.javaClass.simpleName}")
+        }
+    }
+
+    private suspend fun ensureModelFile(): File = withContext(Dispatchers.IO) {
+        val dir = File(appContext.filesDir, "speech-models").apply { mkdirs() }
+        val target = File(dir, MODEL_NAME)
+        if (target.exists() && target.length() > 100_000_000L) return@withContext target
+        val temp = File(dir, "$MODEL_NAME.download")
+        onStatus("DOWNLOADING FREE OFFLINE VOICE MODEL (ABOUT 142 MB)...")
+        val connection = (URL(MODEL_URL).openConnection() as HttpURLConnection).apply {
+            connectTimeout = 25_000
+            readTimeout = 90_000
+            instanceFollowRedirects = true
+            setRequestProperty("User-Agent", "JASMIN-AI-Android")
+        }
+        try {
+            connection.connect()
+            if (connection.responseCode !in 200..299) {
+                throw IllegalStateException("Model download HTTP ${connection.responseCode}")
+            }
+            val expected = connection.contentLengthLong
+            connection.inputStream.use { input ->
+                FileOutputStream(temp).use { output ->
+                    val buffer = ByteArray(64 * 1024)
+                    var total = 0L
+                    var lastPercent = -1
+                    while (true) {
+                        if (!running.get()) throw CancellationException("Voice engine stopped")
+                        val count = input.read(buffer)
+                        if (count < 0) break
+                        output.write(buffer, 0, count)
+                        total += count
+                        if (expected > 0) {
+                            val percent = ((total * 100) / expected).toInt()
+                            if (percent >= lastPercent + 5) {
+                                lastPercent = percent
+                                onStatus("DOWNLOADING OFFLINE VOICE MODEL... $percent%")
+                            }
+                        }
+                    }
+                    output.fd.sync()
+                }
+            }
+            if (temp.length() < 100_000_000L) throw IllegalStateException("Downloaded voice model is incomplete")
+            if (target.exists()) target.delete()
+            if (!temp.renameTo(target)) throw IllegalStateException("Could not save offline voice model")
+            target
+        } finally {
+            connection.disconnect()
+            if (temp.exists()) temp.delete()
+        }
+    }
+
+    private suspend fun captureLoop(audio: AudioRecord) {
+        val frame = ShortArray(320) // 20 ms at 16 kHz
+        var utterance: ByteArrayOutputStream? = null
+        var speechStartedAt = 0L
+        var lastVoiceAt = 0L
+        var noiseFloor = 180.0
+        var speechFrames = 0
+        try {
+            while (running.get() && scope.isActive) {
+                val count = audio.read(frame, 0, frame.size, AudioRecord.READ_BLOCKING)
+                if (count <= 0) {
+                    if (count == AudioRecord.ERROR_DEAD_OBJECT) throw IllegalStateException("Microphone audio session ended")
+                    continue
+                }
+                if (muted) continue
+                var sum = 0.0
+                for (i in 0 until count) {
+                    val sample = frame[i].toDouble()
+                    sum += sample * sample
+                }
+                val rms = sqrt(sum / count)
+                val now = android.os.SystemClock.elapsedRealtime()
+                val threshold = maxOf(SPEECH_RMS_MIN, noiseFloor * 2.7)
+                val voiceFrame = rms > threshold
+
+                if (utterance == null) {
+                    if (!voiceFrame) {
+                        noiseFloor = (noiseFloor * 0.96) + (rms * 0.04)
+                        speechFrames = 0
+                        continue
+                    }
+                    speechFrames++
+                    if (speechFrames < 3) continue
+                    utterance = ByteArrayOutputStream()
+                    speechStartedAt = now - 40L
+                    lastVoiceAt = now
+                    if (aecEnabled) onSpeechStarted()
+                    onStatus("HEARING YOUR VOICE...")
+                } else if (voiceFrame) {
+                    lastVoiceAt = now
+                }
+
+                val out = utterance ?: continue
+                for (i in 0 until count) {
+                    val sample = frame[i].toInt()
+                    out.write(sample and 0xff)
+                    out.write((sample shr 8) and 0xff)
+                }
+
+                val duration = now - speechStartedAt
+                if ((now - lastVoiceAt >= END_SILENCE_MS && duration >= 350L) || duration >= MAX_UTTERANCE_MS) {
+                    val wav = File(appContext.cacheDir, "jasmin-utterance-${now}.wav")
+                    writeWav(wav, out.toByteArray())
+                    utterance = null
+                    speechFrames = 0
+                    onStatus("PROCESSING SPEECH OFFLINE...")
+                    try {
+                        val loaded = model ?: throw IllegalStateException("Offline model is not loaded")
+                        val result = Whisper.transcribe(
+                            loaded, wav.absolutePath,
+                            WhisperConfig(language = "auto", threads = 4, printTimestamps = false)
+                        )
+                        val text = result.text.trim()
+                        if (text.isNotBlank()) onFinal(text)
+                    } catch (e: Exception) {
+                        Log.e(TAG, "Offline transcription failed", e)
+                        onStatus("VOICE RECOGNITION RETRYING...")
+                    } finally {
+                        wav.delete()
+                    }
+                    onStatus(if (aecEnabled) "LISTENING... (ECHO CANCELLATION ON)" else "LISTENING... (DEVICE AEC UNAVAILABLE)")
+                }
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            if (running.get()) {
+                Log.e(TAG, "Microphone capture loop failed", e)
+                onFatalError("MIC ERROR: AUDIO_CAPTURE ${e.message ?: e.javaClass.simpleName}")
+            }
+        }
+    }
+
+    private fun writeWav(file: File, pcm: ByteArray) {
+        val dataSize = pcm.size
+        BufferedOutputStream(FileOutputStream(file)).use { out ->
+            fun writeInt(value: Int) {
+                out.write(value and 0xff); out.write((value shr 8) and 0xff)
+                out.write((value shr 16) and 0xff); out.write((value shr 24) and 0xff)
+            }
+            fun writeShort(value: Int) {
+                out.write(value and 0xff); out.write((value shr 8) and 0xff)
+            }
+            out.write("RIFF".toByteArray(Charsets.US_ASCII)); writeInt(36 + dataSize)
+            out.write("WAVE".toByteArray(Charsets.US_ASCII))
+            out.write("fmt ".toByteArray(Charsets.US_ASCII)); writeInt(16)
+            writeShort(1); writeShort(1); writeInt(SAMPLE_RATE); writeInt(SAMPLE_RATE * 2)
+            writeShort(2); writeShort(16)
+            out.write("data".toByteArray(Charsets.US_ASCII)); writeInt(dataSize)
+            out.write(pcm)
+        }
+    }
+
+    fun setMuted(value: Boolean) {
+        muted = value
+        onStatus(if (value) "MICROPHONE MUTED" else "LISTENING...")
+    }
+
+    fun stop() {
+        if (!running.getAndSet(false)) return
+        scope.cancel()
+        cleanupAudio()
+        model?.let { Whisper.releaseModel(it) }
+        model = null
+    }
+
+    private fun cleanupAudio() {
+        try { recorder?.stop() } catch (_: Exception) {}
+        try { recorder?.release() } catch (_: Exception) {}
+        recorder = null
+        try { echoCanceler?.release() } catch (_: Exception) {}
+        echoCanceler = null
+        try { noiseSuppressor?.release() } catch (_: Exception) {}
+        noiseSuppressor = null
+        aecEnabled = false
+    }
+}
