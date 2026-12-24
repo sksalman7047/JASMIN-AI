@@ -122,6 +122,7 @@ app.post("/api/vision", async (req, res) => {
 
     const imageBase64 = String(req.body?.imageBase64 || "");
     const question = String(req.body?.question || "ছবিতে কী দেখা যাচ্ছে?").trim();
+    const requestContext = createAssistantRequest({ history: [], message: question, memory: req.body?.memory, mode: "vision" });
 
     if (!imageBase64 || imageBase64.length > 6 * 1024 * 1024) {
       return res.status(400).json({ error: "A valid image under 4.5 MB is required." });
