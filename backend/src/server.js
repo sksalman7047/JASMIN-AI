@@ -504,7 +504,7 @@ httpServer.on("upgrade", (request, socket, head) => {
           : voiceLanguage.startsWith("hi")
             ? "VOICE OUTPUT LANGUAGE: Hindi only. Reply in natural conversational Hindi using Devanagari script. Do not switch to Bengali or English, except unavoidable names or technical terms."
             : "VOICE OUTPUT LANGUAGE: English only. Reply in natural conversational English.";
-        const voiceSystemInstruction = requestContext.systemInstruction + "\\n" + voiceLanguageInstruction;
+        const voiceSystemInstruction = requestContext.systemInstruction + "\n" + voiceLanguageInstruction;
         const responseStream = await voiceAi.models.generateContentStream({
           model: process.env.GEMINI_MODEL || "gemini-3.1-flash-lite",
           contents: requestContext.contents,
