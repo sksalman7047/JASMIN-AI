@@ -181,10 +181,12 @@ class JasminLiveMicService : Service() {
                         "turn_complete" -> publish(EVENT_TURN_COMPLETE, "")
                         "quota" -> {
                             publish(EVENT_QUOTA, event.optString("message"))
-                            speakQuotaFallback()
                             stopLive("Gemini Free Tier quota reached", publishStopped = false)
-                            stopForeground(STOP_FOREGROUND_REMOVE)
-                            stopSelf()
+                            speakQuotaFallback()
+                            android.os.Handler(mainLooper).postDelayed({
+                                stopForeground(STOP_FOREGROUND_REMOVE)
+                                stopSelf()
+                            }, 6000L)
                         }
                         "error", "closed" -> {
                             val message = event.optString("message", "Gemini Live connection closed.")
@@ -226,7 +228,13 @@ class JasminLiveMicService : Service() {
                 Log.e(TAG, "Live WebSocket failed; HTTP=${response?.code}", t)
                 if (response?.code == 429 || detail.contains("quota", true) || detail.contains("429")) {
                     publish(EVENT_QUOTA, "Gemini Free Tier limit শেষ হয়েছে। Quota reset হলে আবার কথা বলতে পারবে।")
+                    stopLive("Gemini quota reached", publishStopped = false)
                     speakQuotaFallback()
+                    android.os.Handler(mainLooper).postDelayed({
+                        stopForeground(STOP_FOREGROUND_REMOVE)
+                        stopSelf()
+                    }, 6000L)
+                    return
                 } else {
                     publish(EVENT_ERROR, "Gemini Live connection failed: $detail")
                 }
