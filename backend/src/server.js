@@ -8,6 +8,7 @@ import cors from "cors";
 import rateLimit from "express-rate-limit";
 import { GoogleGenAI } from "@google/genai";
 import { createAssistantRequest, createVoiceState } from "./assistant-core.js";
+import { handleGeminiLiveUpgrade } from "./live-audio-proxy.js";
 
 const app = express();
 
@@ -390,6 +391,7 @@ httpServer.on("upgrade", (request, socket, head) => {
   let pathname = "";
   try { pathname = new URL(request.url || "/", "http://localhost").pathname; }
   catch { socket.destroy(); return; }
+  if (pathname === "/api/live-audio") { handleGeminiLiveUpgrade(request, socket, head); return; }
   if (pathname !== "/api/voice-stream") { socket.destroy(); return; }
 
   const clientIp = String(request.headers["x-forwarded-for"] || request.socket.remoteAddress || "unknown").split(",")[0].trim();
