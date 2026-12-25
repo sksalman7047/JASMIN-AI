@@ -5,17 +5,35 @@ import android.app.Service
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.content.pm.ServiceInfo
+import android.media.AudioFormat
+import android.media.AudioRecord
+import android.media.AudioTrack
+import android.media.MediaRecorder
 import android.media.AudioManager
+import android.media.audiofx.AcousticEchoCanceler
+import android.media.audiofx.NoiseSuppressor
 import android.os.Build
 import android.os.IBinder
+import android.speech.tts.TextToSpeech
+import android.util.Base64
 import android.util.Log
 import androidx.core.content.ContextCompat
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import okhttp3.Response
+import okhttp3.WebSocket
+import okhttp3.WebSocketListener
+import okio.ByteString
+import org.json.JSONArray
+import org.json.JSONObject
+import java.util.Locale
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
 
 class JasminLiveMicService : Service() {
     companion object {
@@ -26,205 +44,371 @@ class JasminLiveMicService : Service() {
         const val EXTRA_TYPE = "event_type"
         const val EXTRA_TEXT = "event_text"
         const val EXTRA_MUTED = "muted"
+        const val EXTRA_API_KEY = "gemini_api_key"
+        const val EXTRA_MEMORY = "memory_text"
+        const val EXTRA_HISTORY = "history_json"
         const val EVENT_STATUS = "status"
         const val EVENT_SPEECH_STARTED = "speech_started"
         const val EVENT_PARTIAL = "partial"
         const val EVENT_FINAL = "final"
+        const val EVENT_INPUT_TRANSCRIPT = "input_transcript"
+        const val EVENT_OUTPUT_TRANSCRIPT = "output_transcript"
+        const val EVENT_AUDIO_STARTED = "audio_started"
+        const val EVENT_INTERRUPTED = "interrupted"
+        const val EVENT_TURN_COMPLETE = "turn_complete"
         const val EVENT_ERROR = "error"
+        const val EVENT_QUOTA = "quota"
         const val EVENT_STOPPED = "stopped"
-        private const val TAG = "JASMINLiveMicService"
-        private const val MAX_RECONNECT_ATTEMPTS = 2
-        private const val MAX_MIC_RECOVERY_ATTEMPTS = 3
+        private const val TAG = "JASMIN_GEMINI_LIVE"
+        private const val SAMPLE_RATE = 16_000
+        private const val OUTPUT_RATE = 24_000
     }
 
-    private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
-    @Volatile private var engine: OfflineWhisperRecognitionEngine? = null
+    private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val running = AtomicBoolean(false)
     @Volatile private var muted = false
-    @Volatile private var userRequestedStop = false
-    @Volatile private var reconnecting = false
-    private var reconnectAttempts = 0
-    private var previousAudioMode: Int? = null
-    private var previousSpeakerphoneState: Boolean? = null
-    private var audioManager: AudioManager? = null
+    @Volatile private var recorder: AudioRecord? = null
+    @Volatile private var track: AudioTrack? = null
+    @Volatile private var socket: WebSocket? = null
+    @Volatile private var captureThread: Thread? = null
+    @Volatile private var aec: AcousticEchoCanceler? = null
+    @Volatile private var ns: NoiseSuppressor? = null
+    @Volatile private var audioManager: AudioManager? = null
+    @Volatile private var previousAudioMode: Int? = null
+    private var client: OkHttpClient? = null
+    private var tts: TextToSpeech? = null
+    private var ttsReady = false
+    private var apiKey = ""
+    private var memory = ""
+    private var historyJson = "[]"
 
-    /**
-     * Put both capture and playback in Android communication mode so the
-     * platform AEC can use the downlink reference instead of treating
-     * Jasmin's loudspeaker output as unrelated room noise.
-     */
-    private fun configureCommunicationAudio() {
-        try {
-            val manager = getSystemService(AUDIO_SERVICE) as AudioManager
-            audioManager = manager
-            if (previousAudioMode == null) previousAudioMode = manager.mode
-            if (previousSpeakerphoneState == null) previousSpeakerphoneState = manager.isSpeakerphoneOn
-            manager.mode = AudioManager.MODE_IN_COMMUNICATION
-            manager.isSpeakerphoneOn = true
-            Log.i(TAG, "Communication audio configured: mode=${manager.mode}, speakerphone=${manager.isSpeakerphoneOn}")
-        } catch (e: Exception) {
-            Log.e(TAG, "Could not configure communication audio routing", e)
-            publish(EVENT_STATUS, "AUDIO ROUTING WARNING: ${e.message ?: "unknown"}")
-        }
-    }
-
-    private fun restoreAudioMode() {
-        try {
-            val manager = audioManager ?: return
-            previousSpeakerphoneState?.let { manager.isSpeakerphoneOn = it }
-            previousAudioMode?.let { manager.mode = it }
-            Log.i(TAG, "Previous audio routing restored")
-        } catch (e: Exception) {
-            Log.w(TAG, "Could not restore previous audio routing", e)
-        } finally {
-            previousAudioMode = null
-            previousSpeakerphoneState = null
-            audioManager = null
+    override fun onCreate() {
+        super.onCreate()
+        tts = TextToSpeech(applicationContext) { result ->
+            ttsReady = result == TextToSpeech.SUCCESS
+            if (ttsReady) {
+                val bengali = tts?.setLanguage(Locale("bn", "IN")) ?: TextToSpeech.LANG_NOT_SUPPORTED
+                if (bengali < TextToSpeech.LANG_AVAILABLE) tts?.setLanguage(Locale.US)
+            }
         }
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         when (intent?.action) {
             ACTION_STOP, JasminVoiceNotification.ACTION_END -> {
-                userRequestedStop = true
-                reconnecting = false
-                Log.i(TAG, "Microphone stop requested by user/notification")
-                stopEngine("user requested stop")
-                restoreAudioMode()
+                stopLive("User stopped voice session")
                 stopForeground(STOP_FOREGROUND_REMOVE)
                 stopSelf()
                 return START_NOT_STICKY
             }
             ACTION_SET_MUTED, JasminVoiceNotification.ACTION_MUTE -> {
-                val requestedMuted = intent.hasExtra(EXTRA_MUTED)
-                muted = if (requestedMuted) intent.getBooleanExtra(EXTRA_MUTED, false) else !muted
-                engine?.setMuted(muted)
+                muted = if (intent.hasExtra(EXTRA_MUTED)) intent.getBooleanExtra(EXTRA_MUTED, false) else !muted
                 JasminVoiceNotification.show(this, muted)
                 publish(EVENT_STATUS, if (muted) "MICROPHONE MUTED" else "LISTENING...")
                 return START_NOT_STICKY
             }
             ACTION_START, null -> {
-                userRequestedStop = false
-                startMic()
+                if (!running.get()) {
+                    apiKey = intent?.getStringExtra(EXTRA_API_KEY).orEmpty()
+                    memory = intent?.getStringExtra(EXTRA_MEMORY).orEmpty()
+                    historyJson = intent?.getStringExtra(EXTRA_HISTORY).orEmpty().ifBlank { "[]" }
+                    startLive()
+                }
             }
         }
         return START_NOT_STICKY
     }
 
-    private fun startMic() {
-        if (userRequestedStop || engine != null) return
-        if (ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
-            publish(EVENT_ERROR, "Microphone permission is missing.")
-            stopForeground(STOP_FOREGROUND_REMOVE)
+    private fun startLive() {
+        if (apiKey.isBlank()) {
+            publish(EVENT_ERROR, "Google Gemini API Key is missing.")
             stopSelf()
             return
         }
-
+        if (ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
+            publish(EVENT_ERROR, "Microphone permission is missing.")
+            stopSelf()
+            return
+        }
         try {
             val notification = JasminVoiceNotification.build(this, muted)
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
                 startForeground(JasminVoiceNotification.NOTIFICATION_ID, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE)
             } else startForeground(JasminVoiceNotification.NOTIFICATION_ID, notification)
         } catch (e: Exception) {
-            Log.e(TAG, "Foreground microphone start failed", e)
-            publish(EVENT_ERROR, "Could not start microphone service: ${e.message}")
+            publish(EVENT_ERROR, "Could not start microphone foreground service: ${e.message}")
             stopSelf()
             return
         }
 
-        configureCommunicationAudio()
-        Log.i(TAG, "Starting offline Whisper/AEC engine; reconnectAttempt=$reconnectAttempts")
-        val live = OfflineWhisperRecognitionEngine(
-            context = applicationContext,
-            onPartial = { text -> publish(EVENT_PARTIAL, text) },
-            onSpeechStarted = { publish(EVENT_SPEECH_STARTED, "") },
-            onFinal = { text -> publish(EVENT_FINAL, text) },
-            onStatus = { text -> publish(EVENT_STATUS, text) },
-            onFatalError = { text -> handleEngineError(text) }
-        )
-        engine = live
-        live.setMuted(muted)
+        running.set(true)
+        configureAudio()
+        publish(EVENT_STATUS, "CONNECTING TO GEMINI LIVE...")
+        val base = BuildConfig.JASMIN_API_BASE_URL.trimEnd('/')
+            .replaceFirst("https://", "wss://")
+            .replaceFirst("http://", "ws://")
+        client = OkHttpClient.Builder()
+            .connectTimeout(20, TimeUnit.SECONDS)
+            .readTimeout(0, TimeUnit.MILLISECONDS)
+            .writeTimeout(20, TimeUnit.SECONDS)
+            .build()
+        val request = Request.Builder()
+            .url(base + "/api/live-audio")
+            .header("X-Gemini-API-Key", apiKey)
+            .build()
+        socket = client?.newWebSocket(request, object : WebSocketListener() {
+            override fun onOpen(webSocket: WebSocket, response: Response) {
+                val history = try { JSONArray(historyJson) } catch (_: Exception) { JSONArray() }
+                val start = JSONObject()
+                    .put("event", "start")
+                    .put("memory", memory)
+                    .put("history", history)
+                webSocket.send(start.toString())
+                publish(EVENT_STATUS, "WAITING FOR GEMINI LIVE...")
+            }
 
+            override fun onMessage(webSocket: WebSocket, text: String) {
+                try {
+                    val event = JSONObject(text)
+                    when (event.optString("event")) {
+                        "ready" -> startCapture()
+                        "input_transcript" -> publish(EVENT_INPUT_TRANSCRIPT, event.optString("text"))
+                        "output_transcript" -> publish(EVENT_OUTPUT_TRANSCRIPT, event.optString("text"))
+                        "interrupted" -> {
+                            flushPlayback()
+                            publish(EVENT_INTERRUPTED, "")
+                        }
+                        "turn_complete" -> publish(EVENT_TURN_COMPLETE, "")
+                        "quota" -> {
+                            publish(EVENT_QUOTA, event.optString("message"))
+                            speakQuotaFallback()
+                            stopLive("Gemini Free Tier quota reached", publishStopped = false)
+                            stopForeground(STOP_FOREGROUND_REMOVE)
+                            stopSelf()
+                        }
+                        "error", "closed" -> {
+                            val message = event.optString("message", "Gemini Live connection closed.")
+                            publish(EVENT_ERROR, message)
+                            stopLive(message, publishStopped = false)
+                            stopForeground(STOP_FOREGROUND_REMOVE)
+                            stopSelf()
+                        }
+                        "warning" -> publish(EVENT_STATUS, event.optString("message"))
+                    }
+                } catch (e: Exception) {
+                    Log.e(TAG, "Invalid backend event", e)
+                }
+            }
+
+            override fun onMessage(webSocket: WebSocket, bytes: ByteString) {
+                if (!running.get()) return
+                val pcm = bytes.toByteArray()
+                if (pcm.isEmpty()) return
+                try {
+                    val output = ensureTrack()
+                    if (output.playState != AudioTrack.PLAYSTATE_PLAYING) output.play()
+                    publish(EVENT_AUDIO_STARTED, "")
+                    var offset = 0
+                    while (offset < pcm.size && running.get()) {
+                        val written = output.write(pcm, offset, pcm.size - offset, AudioTrack.WRITE_BLOCKING)
+                        if (written <= 0) break
+                        offset += written
+                    }
+                } catch (e: Exception) {
+                    Log.e(TAG, "Gemini audio playback failed", e)
+                    publish(EVENT_ERROR, "Audio playback failed: ${e.message}")
+                }
+            }
+
+            override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
+                if (!running.get()) return
+                val detail = t.message ?: "Cannot connect to Gemini Live."
+                Log.e(TAG, "Live WebSocket failed; HTTP=${response?.code}", t)
+                if (response?.code == 429 || detail.contains("quota", true) || detail.contains("429")) {
+                    publish(EVENT_QUOTA, "Gemini Free Tier limit শেষ হয়েছে। Quota reset হলে আবার কথা বলতে পারবে।")
+                    speakQuotaFallback()
+                } else {
+                    publish(EVENT_ERROR, "Gemini Live connection failed: $detail")
+                }
+                stopLive("WebSocket failed", publishStopped = false)
+                stopForeground(STOP_FOREGROUND_REMOVE)
+                stopSelf()
+            }
+
+            override fun onClosed(webSocket: WebSocket, code: Int, reason: String) {
+                if (running.get()) {
+                    publish(EVENT_STATUS, "Gemini Live session closed: $reason")
+                    stopLive("WebSocket closed", publishStopped = false)
+                    stopForeground(STOP_FOREGROUND_REMOVE)
+                    stopSelf()
+                }
+            }
+        })
+    }
+
+    private fun configureAudio() {
+        try {
+            val manager = getSystemService(AUDIO_SERVICE) as AudioManager
+            audioManager = manager
+            previousAudioMode = manager.mode
+            manager.mode = AudioManager.MODE_IN_COMMUNICATION
+            manager.isSpeakerphoneOn = true
+        } catch (e: Exception) {
+            Log.w(TAG, "Audio routing setup failed", e)
+        }
+    }
+
+    private fun startCapture() {
+        if (!running.get() || recorder != null) return
         serviceScope.launch {
             try {
-                live.start()
-                if (engine !== live || userRequestedStop) return@launch
-                reconnecting = false
-                publish(EVENT_STATUS, "LISTENING...")
-                serviceScope.launch {
-                    delay(30_000)
-                    if (engine === live && !reconnecting) reconnectAttempts = 0
-                }
-            } catch (e: Exception) {
-                Log.e(TAG, "Live microphone engine startup failed", e)
-                val detail = e.message ?: e.javaClass.simpleName
-                handleEngineError(
-                    if (detail.contains("timed out", true) || detail.contains("provider", true) || detail.contains("socket", true))
-                        "VOICE NETWORK ERROR: $detail"
-                    else "VOICE START FAILED: $detail"
+                val min = AudioRecord.getMinBufferSize(SAMPLE_RATE, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT)
+                if (min <= 0) throw IllegalStateException("Unsupported 16 kHz microphone format")
+                val audio = AudioRecord(
+                    MediaRecorder.AudioSource.VOICE_COMMUNICATION,
+                    SAMPLE_RATE,
+                    AudioFormat.CHANNEL_IN_MONO,
+                    AudioFormat.ENCODING_PCM_16BIT,
+                    maxOf(min * 2, 4096)
                 )
+                if (audio.state != AudioRecord.STATE_INITIALIZED) {
+                    audio.release()
+                    throw IllegalStateException("AudioRecord initialization failed")
+                }
+                recorder = audio
+                if (AcousticEchoCanceler.isAvailable()) aec = AcousticEchoCanceler.create(audio.audioSessionId)?.apply { enabled = true }
+                if (NoiseSuppressor.isAvailable()) ns = NoiseSuppressor.create(audio.audioSessionId)?.apply { enabled = true }
+                audio.startRecording()
+                if (audio.recordingState != AudioRecord.RECORDSTATE_RECORDING) throw IllegalStateException("Microphone did not start recording")
+                publish(EVENT_STATUS, "LISTENING...")
+                val thread = Thread({
+                    val frame = ShortArray(320)
+                    val bytes = ByteArray(640)
+                    while (running.get()) {
+                        val count = try { audio.read(frame, 0, frame.size, AudioRecord.READ_BLOCKING) } catch (_: Exception) { -1 }
+                        if (count <= 0) {
+                            if (running.get()) Log.w(TAG, "AudioRecord read returned $count")
+                            continue
+                        }
+                        if (muted) continue
+                        val byteCount = count * 2
+                        for (i in 0 until count) {
+                            val sample = frame[i].toInt()
+                            bytes[i * 2] = (sample and 0xff).toByte()
+                            bytes[i * 2 + 1] = ((sample shr 8) and 0xff).toByte()
+                        }
+                        val frameBytes = bytes.copyOf(byteCount)
+                        val sent = socket?.send(ByteString.of(*frameBytes)) ?: false
+                        if (!sent && running.get()) {
+                            Log.w(TAG, "Could not send microphone PCM frame")
+                        }
+                    }
+                }, "JasminGeminiLiveMic").apply { isDaemon = true }
+                captureThread = thread
+                thread.start()
+            } catch (e: Exception) {
+                Log.e(TAG, "Microphone capture failed", e)
+                publish(EVENT_ERROR, "Microphone start failed: ${e.message ?: e.javaClass.simpleName}")
+                stopLive("Microphone error", publishStopped = false)
+                stopForeground(STOP_FOREGROUND_REMOVE)
+                stopSelf()
             }
         }
     }
 
-    private fun handleEngineError(message: String) {
-        val failedEngine = engine
-        if (failedEngine == null || userRequestedStop) {
-            Log.d(TAG, "Ignoring late microphone error after stop: $message")
-            return
+    private fun ensureTrack(): AudioTrack {
+        track?.let { if (it.state == AudioTrack.STATE_INITIALIZED) return it }
+        val min = AudioTrack.getMinBufferSize(OUTPUT_RATE, AudioFormat.CHANNEL_OUT_MONO, AudioFormat.ENCODING_PCM_16BIT)
+        if (min <= 0) throw IllegalStateException("Unsupported 24 kHz audio output")
+        val created = AudioTrack(
+            AudioManager.STREAM_MUSIC,
+            OUTPUT_RATE,
+            AudioFormat.CHANNEL_OUT_MONO,
+            AudioFormat.ENCODING_PCM_16BIT,
+            maxOf(min * 2, 8192),
+            AudioTrack.MODE_STREAM
+        )
+        if (created.state != AudioTrack.STATE_INITIALIZED) {
+            created.release()
+            throw IllegalStateException("AudioTrack initialization failed")
         }
+        track = created
+        return created
+    }
 
-        val micFailure = message.startsWith("MIC ERROR", true)
-        val retryable = message.startsWith("VOICE NETWORK ERROR", true) ||
-            message.contains("connection closed", true) ||
-            message.contains("connection timed out", true) ||
-            message.contains("provider did not become ready", true) ||
-            message.startsWith("MIC ERROR: AUDIO_READ_", true) ||
-            message.startsWith("MIC ERROR: AUDIO_CAPTURE", true)
-        val retryLimit = if (micFailure) MAX_MIC_RECOVERY_ATTEMPTS else MAX_RECONNECT_ATTEMPTS
+    private fun flushPlayback() {
+        try {
+            track?.pause()
+            track?.flush()
+            if (running.get()) track?.play()
+        } catch (e: Exception) {
+            Log.w(TAG, "Could not flush interrupted audio", e)
+        }
+    }
 
-        if (retryable && reconnectAttempts < retryLimit && !reconnecting) {
-            reconnectAttempts += 1
-            reconnecting = true
-            Log.w(TAG, "Recoverable microphone failure; reconnect attempt $reconnectAttempts/$retryLimit: $message")
-            publish(EVENT_STATUS, "RECOVERING MICROPHONE AFTER AUDIO ERROR...")
-            engine = null
-            try { failedEngine.stop() } catch (e: Exception) { Log.w(TAG, "Old microphone engine cleanup failed", e) }
-            serviceScope.launch {
-                delay(if (micFailure) 1500L else 500L * reconnectAttempts)
-                if (userRequestedStop || engine != null) {
-                    reconnecting = false
-                    return@launch
+    private fun speakQuotaFallback() {
+        try {
+            if (ttsReady) {
+                tts?.speak(
+                    "Gemini free quota has ended. Please try again after the free limit resets.",
+                    TextToSpeech.QUEUE_FLUSH,
+                    null,
+                    "jasmin-quota-fallback"
+                )
+            } else {
+                tts = tts ?: TextToSpeech(applicationContext) { status ->
+                    if (status == TextToSpeech.SUCCESS) {
+                        tts?.setLanguage(Locale.US)
+                        tts?.speak(
+                            "Gemini free quota has ended. Please try again after the free limit resets.",
+                            TextToSpeech.QUEUE_FLUSH,
+                            null,
+                            "jasmin-quota-fallback"
+                        )
+                    }
                 }
-                reconnecting = false
-                startMic()
             }
-            return
+        } catch (e: Exception) {
+            Log.w(TAG, "Device TTS fallback unavailable", e)
         }
-
-        Log.e(TAG, "Microphone stopped after unrecoverable/exhausted failure: $message")
-        publish(EVENT_ERROR, message)
-        stopEngine("fatal error")
-        restoreAudioMode()
-        stopForeground(STOP_FOREGROUND_REMOVE)
-        stopSelf()
     }
 
     private fun publish(type: String, text: String) {
         sendBroadcast(Intent(ACTION_EVENT).setPackage(packageName).putExtra(EXTRA_TYPE, type).putExtra(EXTRA_TEXT, text))
     }
 
-    private fun stopEngine(reason: String, publishStopped: Boolean = true) {
-        Log.i(TAG, "Stopping microphone engine: $reason")
-        val old = engine
-        engine = null
-        try { old?.stop() } catch (e: Exception) { Log.w(TAG, "Engine stop error", e) }
+    private fun stopLive(reason: String, publishStopped: Boolean = true) {
+        if (!running.getAndSet(false)) {
+            if (publishStopped) publish(EVENT_STOPPED, "")
+            return
+        }
+        Log.i(TAG, "Stopping Gemini Live audio: $reason")
+        try { captureThread?.interrupt() } catch (_: Exception) {}
+        captureThread = null
+        try { recorder?.stop() } catch (_: Exception) {}
+        try { recorder?.release() } catch (_: Exception) {}
+        recorder = null
+        try { aec?.release() } catch (_: Exception) {}
+        try { ns?.release() } catch (_: Exception) {}
+        aec = null
+        ns = null
+        try { track?.pause(); track?.flush(); track?.release() } catch (_: Exception) {}
+        track = null
+        try { socket?.close(1000, "service stopped") } catch (_: Exception) {}
+        socket = null
+        try { client?.dispatcher?.executorService?.shutdown() } catch (_: Exception) {}
+        client = null
+        try {
+            audioManager?.let { manager -> previousAudioMode?.let { manager.mode = it } }
+        } catch (_: Exception) {}
+        audioManager = null
+        previousAudioMode = null
         if (publishStopped) publish(EVENT_STOPPED, "")
     }
 
     override fun onDestroy() {
-        Log.i(TAG, "Microphone service destroyed")
-        stopEngine("service destroyed", publishStopped = false)
-        restoreAudioMode()
+        stopLive("service destroyed", publishStopped = false)
+        try { tts?.stop(); tts?.shutdown() } catch (_: Exception) {}
         serviceScope.cancel()
         super.onDestroy()
     }
