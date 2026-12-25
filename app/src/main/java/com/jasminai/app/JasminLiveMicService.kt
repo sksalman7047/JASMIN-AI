@@ -77,6 +77,7 @@ class JasminLiveMicService : Service() {
     @Volatile private var ns: NoiseSuppressor? = null
     @Volatile private var audioManager: AudioManager? = null
     @Volatile private var previousAudioMode: Int? = null
+    @Volatile private var previousSpeakerphoneState: Boolean? = null
     private var client: OkHttpClient? = null
     private var tts: TextToSpeech? = null
     @Volatile private var ttsReady = false
@@ -267,6 +268,7 @@ class JasminLiveMicService : Service() {
             val manager = getSystemService(AUDIO_SERVICE) as AudioManager
             audioManager = manager
             previousAudioMode = manager.mode
+            previousSpeakerphoneState = manager.isSpeakerphoneOn
             manager.mode = AudioManager.MODE_IN_COMMUNICATION
             manager.isSpeakerphoneOn = true
         } catch (e: Exception) {
@@ -407,7 +409,7 @@ class JasminLiveMicService : Service() {
         quotaFallbackPending = false
         try {
             tts?.speak(
-                "Gemini free quota has ended. Please try again after the free limit resets.",
+                "জেমিনি ফ্রি লিমিট শেষ হয়েছে। এখন আমি ফোনের কিছু কাজ করতে পারব। নতুন AI প্রশ্নের উত্তর কোটা রিসেট হলে দিতে পারব।",
                 TextToSpeech.QUEUE_FLUSH,
                 null,
                 "jasmin-quota-fallback"
@@ -423,10 +425,14 @@ class JasminLiveMicService : Service() {
 
     private fun restoreAudioRouting() {
         try {
-            audioManager?.let { manager -> previousAudioMode?.let { manager.mode = it } }
+            audioManager?.let { manager ->
+                previousSpeakerphoneState?.let { manager.isSpeakerphoneOn = it }
+                previousAudioMode?.let { manager.mode = it }
+            }
         } catch (_: Exception) {}
         audioManager = null
         previousAudioMode = null
+        previousSpeakerphoneState = null
     }
 
     private fun stopLive(reason: String, publishStopped: Boolean = true) {
