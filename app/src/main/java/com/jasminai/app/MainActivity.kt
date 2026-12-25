@@ -939,6 +939,12 @@ private fun JasminScreen(
 
             busy = false
 
+            // Half-duplex mode: keep the microphone muted through thinking and Sarah playback.
+            // Re-open capture only after the assistant has completely finished its response.
+            if (continuousVoiceMode && liveMicActive) {
+                setLiveMicMuted(context, false)
+            }
+
             val interruptedText = pendingBargeInText.trim()
             if (interruptedText.isNotEmpty()) {
                 pendingBargeInText = ""
@@ -1043,6 +1049,11 @@ private fun JasminScreen(
                     JasminLiveMicService.EVENT_FINAL -> {
                         val spoken = intent.getStringExtra(JasminLiveMicService.EXTRA_TEXT).orEmpty().trim()
                         if (spoken.isBlank()) return
+                        // The user's utterance is complete. Mute capture before sending it to the AI,
+                        // so the mic cannot pick up thinking/playback audio or restart on Sarah's voice.
+                        setLiveMicMuted(context, true)
+                        microphoneMuted = true
+                        listening = false
                         Log.i("JASMIN_TIMING", "final transcript reached MainActivity: chars=" + spoken.length)
                         val normalized = spoken.lowercase(Locale.ROOT).filter { it.isLetterOrDigit() || it.isWhitespace() }.replace(Regex("\\s+"), " ").trim()
                         val recentAssistantText = currentAssistantSpeech.ifBlank {
