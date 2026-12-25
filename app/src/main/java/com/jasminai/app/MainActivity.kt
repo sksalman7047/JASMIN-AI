@@ -993,14 +993,35 @@ private fun JasminScreen(
                 when (intent.getStringExtra(JasminLiveMicService.EXTRA_TYPE)) {
                     JasminLiveMicService.EVENT_STATUS -> {
                         val message = intent.getStringExtra(JasminLiveMicService.EXTRA_TEXT).orEmpty()
-                        status = message
+                        val microphoneListening = message.equals("LISTENING...", true) ||
+                            message.startsWith("HEARING YOUR VOICE")
+                        val microphoneError = message.startsWith("MIC ERROR") ||
+                            message.startsWith("VOICE ERROR")
+
                         if (message == "MICROPHONE MUTED") microphoneMuted = true
-                        else if (message.equals("LISTENING...", true)) microphoneMuted = false
-                        if (message.equals("LISTENING...", true) || message.startsWith("HEARING YOUR VOICE")) {
-                            listening = true; liveMicActive = true; jasminState = JasminState.LISTENING
-                        } else if (message.startsWith("MIC ERROR") || message.startsWith("VOICE ERROR")) {
-                            listening = false; jasminState = JasminState.ERROR; speechRecognizerError = message
-                        } else if (message.startsWith("PROCESSING SPEECH")) jasminState = JasminState.THINKING
+                        else if (microphoneListening) microphoneMuted = false
+
+                        if (microphoneListening) {
+                            // The mic service may restart recognition while Gemini is still
+                            // generating or Sarah is speaking. Keep mic flags updated, but do
+                            // not let its LISTENING callback overwrite the assistant state.
+                            listening = true
+                            liveMicActive = true
+                            if (!busy) {
+                                status = message
+                                jasminState = JasminState.LISTENING
+                            }
+                        } else {
+                            if (!busy || microphoneError) status = message
+
+                            if (microphoneError) {
+                                listening = false
+                                speechRecognizerError = message
+                                if (!busy) jasminState = JasminState.ERROR
+                            } else if (message.startsWith("PROCESSING SPEECH") && !busy) {
+                                jasminState = JasminState.THINKING
+                            }
+                        }
                     }
                     JasminLiveMicService.EVENT_SPEECH_STARTED -> {
                         // Raw microphone energy and partial transcripts are not reliable barge-in
