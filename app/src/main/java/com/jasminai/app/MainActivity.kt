@@ -450,6 +450,9 @@ private fun JasminScreen(
     var savedMemory by remember { mutableStateOf("") }
     var geminiApiKey by remember { mutableStateOf("") }
     var partialSpeech by remember { mutableStateOf("") }
+    var liveInputTranscript by remember { mutableStateOf("") }
+    var liveOutputTranscript by remember { mutableStateOf("") }
+    var offlineOnlyMode by remember { mutableStateOf(false) }
     var speechRecognizerError by remember { mutableStateOf("") }
     var jasminState by remember { mutableStateOf(JasminState.IDLE) }
     val playbackController = remember { JasminPlaybackController() }
@@ -890,7 +893,11 @@ private fun JasminScreen(
                         jasminState = JasminState.THINKING
                         speaking = false
                     }
-                    chatRequest(message, conversationHistory.dropLast(1), savedMemory, geminiApiKey)
+                    if (offlineOnlyMode) {
+                        "Gemini Free Tier limit শেষ হয়েছে। এখন আমি ফোনের local command চালাতে পারি, কিন্তু নতুন AI প্রশ্নের উত্তর দিতে ইন্টারনেটের Gemini quota দরকার।"
+                    } else {
+                        chatRequest(message, conversationHistory.dropLast(1), savedMemory, geminiApiKey)
+                    }
                 }
             }
 
@@ -917,7 +924,11 @@ private fun JasminScreen(
                 lastAssistantSpeech = answer
                 assistantSpeechFinishedAt = 0L
                 // All spoken replies use Fish Audio Sarah MP3 playback. No Android TTS fallback.
-                val error = speakRequest(context, answer, playbackController)
+                val error = if (offlineOnlyMode) {
+                    speakAndroidTts(context, answer)
+                } else {
+                    speakRequest(context, answer, playbackController)
+                }
                 Log.i("JASMIN_TIMING", "TTS playback finished after ${SystemClock.elapsedRealtime() - ttsStartedAt}ms")
 
                 speaking = false
@@ -1037,14 +1048,84 @@ private fun JasminScreen(
                     }
                     JasminLiveMicService.EVENT_PARTIAL -> {
                         val partial = intent.getStringExtra(JasminLiveMicService.EXTRA_TEXT).orEmpty().trim()
-                        if (partial.isNotBlank()) {
-                            partialSpeech = partial
-                            // Do not interrupt TTS from partial transcripts. With loudspeaker playback,
-                            // Android SpeechRecognizer can transcribe Jasmin's own voice as partial text.
-                            // Wait for a final transcript and compare it with the assistant speech before
-                            // deciding whether this is a real user barge-in.
-                            Log.d("JASMIN_LIVE_ASR", "Partial transcript held for final echo classification")
+                        if (partial.isNotBlank()) partialSpeech = partial
+                    }
+                    JasminLiveMicService.EVENT_INPUT_TRANSCRIPT -> {
+                        val chunk = intent.getStringExtra(JasminLiveMicService.EXTRA_TEXT).orEmpty()
+                        if (chunk.isNotBlank()) {
+                            liveInputTranscript += chunk
+                            busy = true
+                            if (!speaking) {
+                                jasminState = JasminState.THINKING
+                                status = "JASMIN IS THINKING"
+                            }
                         }
+                    }
+                    JasminLiveMicService.EVENT_OUTPUT_TRANSCRIPT -> {
+                        val chunk = intent.getStringExtra(JasminLiveMicService.EXTRA_TEXT).orEmpty()
+                        if (chunk.isNotBlank()) {
+                            liveOutputTranscript += chunk
+                            currentAssistantSpeech = liveOutputTranscript
+                            busy = true
+                            status = "JASMIN IS SPEAKING"
+                        }
+                    }
+                    JasminLiveMicService.EVENT_AUDIO_STARTED -> {
+                        speaking = true
+                        busy = true
+                        jasminState = JasminState.SPEAKING
+                        status = "JASMIN IS SPEAKING"
+                    }
+                    JasminLiveMicService.EVENT_INTERRUPTED -> {
+                        if (liveOutputTranscript.isNotBlank()) {
+                            val partialAnswer = liveOutputTranscript.trim()
+                            lines.add(ChatLine(false, partialAnswer))
+                            conversationHistory.add(ChatLine(false, partialAnswer))
+                            while (conversationHistory.size > 20) conversationHistory.removeAt(0)
+                            liveOutputTranscript = ""
+                            currentAssistantSpeech = ""
+                        }
+                        speaking = false
+                        status = "JASMIN INTERRUPTED — LISTENING"
+                        jasminState = JasminState.LISTENING
+                    }
+                    JasminLiveMicService.EVENT_TURN_COMPLETE -> {
+                        if (liveInputTranscript.isNotBlank()) {
+                            val userText = liveInputTranscript.trim()
+                            lines.add(ChatLine(true, userText))
+                            conversationHistory.add(ChatLine(true, userText))
+                            while (conversationHistory.size > 20) conversationHistory.removeAt(0)
+                            liveInputTranscript = ""
+                        }
+                        if (liveOutputTranscript.isNotBlank()) {
+                            val assistantText = liveOutputTranscript.trim()
+                            lines.add(ChatLine(false, assistantText))
+                            conversationHistory.add(ChatLine(false, assistantText))
+                            while (conversationHistory.size > 20) conversationHistory.removeAt(0)
+                            lastAssistantSpeech = assistantText
+                            liveOutputTranscript = ""
+                            currentAssistantSpeech = ""
+                        }
+                        busy = false
+                        speaking = false
+                        listening = true
+                        microphoneMuted = false
+                        jasminState = JasminState.LISTENING
+                        status = "LISTENING..."
+                        partialSpeech = ""
+                    }
+                    JasminLiveMicService.EVENT_QUOTA -> {
+                        liveMicActive = true
+                        offlineOnlyMode = true
+                        listening = false
+                        speaking = false
+                        busy = false
+                        currentAssistantSpeech = ""
+                        lastAssistantSpeech = ""
+                        assistantSpeechFinishedAt = 0L
+                        jasminState = JasminState.THINKING
+                        speechRecognizerError = intent.getStringExtra(JasminLiveMicService.EXTRA_TEXT).orEmpty()
+                        status = "GEMINI LIMIT — LOCAL COMMANDS ONLY"
                     }
                     JasminLiveMicService.EVENT_FINAL -> {
                         val spoken = intent.getStringExtra(JasminLiveMicService.EXTRA_TEXT).orEmpty().trim()
@@ -1111,6 +1192,7 @@ private fun JasminScreen(
         if (liveMicActive) return
         voiceOnlyMode = false
         continuousVoiceMode = true
+        offlineOnlyMode = false
         selectedTab = "Home"
         status = "CONNECTING..."
         jasminState = JasminState.THINKING
@@ -1122,7 +1204,20 @@ private fun JasminScreen(
         try {
             ContextCompat.startForegroundService(
                 context,
-                Intent(context, JasminLiveMicService::class.java).setAction(JasminLiveMicService.ACTION_START)
+                Intent(context, JasminLiveMicService::class.java).apply {
+                    action = JasminLiveMicService.ACTION_START
+                    putExtra(JasminLiveMicService.EXTRA_API_KEY, geminiApiKey)
+                    putExtra(JasminLiveMicService.EXTRA_MEMORY, savedMemory)
+                    val historyJson = org.json.JSONArray()
+                    conversationHistory.takeLast(12).forEach { item ->
+                        historyJson.put(
+                            org.json.JSONObject()
+                                .put("role", if (item.fromUser) "user" else "model")
+                                .put("text", item.text)
+                        )
+                    }
+                    putExtra(JasminLiveMicService.EXTRA_HISTORY, historyJson.toString())
+                }
             )
             liveMicActive = true
         } catch (e: Exception) {
@@ -3341,6 +3436,47 @@ private suspend fun visionRequest(imageBytes: ByteArray, question: String, gemin
         }
     }
 
+// Device speech fallback used when Gemini or Fish Audio is unavailable.
+private suspend fun speakAndroidTts(context: Context, text: String): String? =
+    withContext(Dispatchers.Main) {
+        val completed = CompletableDeferred<String?>()
+        val utteranceId = UUID.randomUUID().toString()
+        var engine: TextToSpeech? = null
+        engine = TextToSpeech(context.applicationContext) { status ->
+            val speaker = engine
+            if (speaker == null) return@TextToSpeech
+            if (status != TextToSpeech.SUCCESS) {
+                if (!completed.isCompleted) completed.complete("Android device speech engine could not start.")
+                return@TextToSpeech
+            }
+            val bengali = speaker.setLanguage(Locale("bn", "IN"))
+            if (bengali < TextToSpeech.LANG_AVAILABLE) {
+                val hindi = speaker.setLanguage(Locale("hi", "IN"))
+                if (hindi < TextToSpeech.LANG_AVAILABLE) speaker.setLanguage(Locale.US)
+            }
+            speaker.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
+                override fun onStart(id: String?) {}
+                override fun onDone(id: String?) {
+                    if (!completed.isCompleted) completed.complete(null)
+                }
+                override fun onError(id: String?) {
+                    if (!completed.isCompleted) completed.complete("Android device speech playback failed.")
+                }
+            })
+            val result = speaker.speak(text, TextToSpeech.QUEUE_FLUSH, null, utteranceId)
+            if (result == TextToSpeech.ERROR && !completed.isCompleted) {
+                completed.complete("Android device speech playback failed.")
+            }
+        }
+        try {
+            withTimeout(45_000L) { completed.await() }
+        } catch (e: Exception) {
+            "Android device speech timeout: ${e.message ?: "unknown"}"
+        } finally {
+            try { engine?.stop(); engine?.shutdown() } catch (_: Exception) {}
+        }
+    }
+
 // FISH AUDIO SARAH TEXT TO SPEECH
 
 private suspend fun speakRequest(
@@ -3398,7 +3534,8 @@ private suspend fun speakRequest(
             }
         }
     } catch (e: Exception) {
-        return "Fish Audio Sarah voice error: ${e.message ?: "Audio request failed"}"
+        Log.w("JASMIN_TTS", "Fish Audio unavailable; using Android device TTS", e)
+        return speakAndroidTts(context, text)
     }
 
     return withContext(Dispatchers.Main) {

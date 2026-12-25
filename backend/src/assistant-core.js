@@ -39,4 +39,4 @@ export function buildAssistantInstruction({ memory = "", history = [], mode = "c
 export function createAssistantRequest({ history, message, memory, mode = "chat" }) {
   return { contents: normalizeConversation(history, message), systemInstruction: buildAssistantInstruction({ memory, history, mode }) };
 }
-export function createVoiceState() { return { inputProvider: "Android Google Speech Recognition", outputProvider: "Fish Audio", model: "s3-pro-free", voice: "Sarah", interruptionSupported: true, supportedLanguages: ["bn-IN", "hi-IN", "en-IN"] }; }
+export function createVoiceState() { return { inputProvider: "Gemini Live native audio", outputProvider: "Gemini Live native audio", model: "gemini-4-live", quotaFallback: "Android TTS + on-device Whisper for local device commands", voice: "Fola", interruptionSupported: true, supportedLanguages: ["bn-IN", "hi-IN", "en-IN"] }; }
