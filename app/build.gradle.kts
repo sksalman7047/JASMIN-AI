@@ -67,6 +67,7 @@ dependencies {
     implementation("com.squareup.okhttp3:okhttp:4.12.0")
 
     implementation("com.microsoft.onnxruntime:onnxruntime-android:1.23.2")
+    implementation("dev.ffmpegkit-maintained:whisper-android:1.0.0")
     implementation("com.github.k2-fsa.sherpa-onnx:sherpa-onnx:v1.13.5")
     implementation("org.apache.commons:commons-compress:1.27.1")
     implementation("com.github.sksalman7047:openwakeword-android:main-SNAPSHOT")
