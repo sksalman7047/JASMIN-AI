@@ -1043,18 +1043,18 @@ private fun JasminScreen(
                     }
                     JasminLiveMicService.EVENT_INPUT_TRANSCRIPT -> {
                         val chunk = intent.getStringExtra(JasminLiveMicService.EXTRA_TEXT).orEmpty()
-                        if (chunk.isNotBlank()) liveInputTranscript += chunk
+                        if (chunk.isNotBlank()) {
+                            liveInputTranscript += chunk
+                            busy = true
+                            if (!speaking) {
+                                jasminState = JasminState.THINKING
+                                status = "JASMIN IS THINKING"
+                            }
+                        }
                     }
                     JasminLiveMicService.EVENT_OUTPUT_TRANSCRIPT -> {
                         val chunk = intent.getStringExtra(JasminLiveMicService.EXTRA_TEXT).orEmpty()
                         if (chunk.isNotBlank()) {
-                            if (liveInputTranscript.isNotBlank()) {
-                                val userText = liveInputTranscript.trim()
-                                lines.add(ChatLine(true, userText))
-                                conversationHistory.add(ChatLine(true, userText))
-                                while (conversationHistory.size > 20) conversationHistory.removeAt(0)
-                                liveInputTranscript = ""
-                            }
                             liveOutputTranscript += chunk
                             currentAssistantSpeech = liveOutputTranscript
                             busy = true
