@@ -79,7 +79,8 @@ class JasminLiveMicService : Service() {
     @Volatile private var previousAudioMode: Int? = null
     private var client: OkHttpClient? = null
     private var tts: TextToSpeech? = null
-    private var ttsReady = false
+    @Volatile private var ttsReady = false
+    @Volatile private var quotaFallbackPending = false
     private var apiKey = ""
     private var memory = ""
     private var historyJson = "[]"
@@ -91,6 +92,7 @@ class JasminLiveMicService : Service() {
             if (ttsReady) {
                 val bengali = tts?.setLanguage(Locale("bn", "IN")) ?: TextToSpeech.LANG_NOT_SUPPORTED
                 if (bengali < TextToSpeech.LANG_AVAILABLE) tts?.setLanguage(Locale.US)
+                if (quotaFallbackPending) speakQuotaFallback()
             }
         }
     }
@@ -398,27 +400,18 @@ class JasminLiveMicService : Service() {
     }
 
     private fun speakQuotaFallback() {
+        if (!ttsReady) {
+            quotaFallbackPending = true
+            return
+        }
+        quotaFallbackPending = false
         try {
-            if (ttsReady) {
-                tts?.speak(
-                    "Gemini free quota has ended. Please try again after the free limit resets.",
-                    TextToSpeech.QUEUE_FLUSH,
-                    null,
-                    "jasmin-quota-fallback"
-                )
-            } else {
-                tts = tts ?: TextToSpeech(applicationContext) { status ->
-                    if (status == TextToSpeech.SUCCESS) {
-                        tts?.setLanguage(Locale.US)
-                        tts?.speak(
-                            "Gemini free quota has ended. Please try again after the free limit resets.",
-                            TextToSpeech.QUEUE_FLUSH,
-                            null,
-                            "jasmin-quota-fallback"
-                        )
-                    }
-                }
-            }
+            tts?.speak(
+                "Gemini free quota has ended. Please try again after the free limit resets.",
+                TextToSpeech.QUEUE_FLUSH,
+                null,
+                "jasmin-quota-fallback"
+            )
         } catch (e: Exception) {
             Log.w(TAG, "Device TTS fallback unavailable", e)
         }
