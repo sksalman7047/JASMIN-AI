@@ -15,7 +15,9 @@ function isQuotaError(error) {
     text.includes("quota") ||
     text.includes("rate limit") ||
     text.includes('"code":429') ||
-    text.includes('"code": 429');
+    text.includes('"code": 429') ||
+    text.includes("429") ||
+    text.includes("too many requests");
 }
 
 export function handleGeminiLiveUpgrade(request, socket, head) {
