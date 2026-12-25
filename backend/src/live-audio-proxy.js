@@ -1,12 +1,12 @@
 import { WebSocket, WebSocketServer } from "ws";
+import { createAssistantRequest } from "./assistant-core.js";
 
 const liveProxyServer = new WebSocketServer({ noServer: true });
-
 const GOOGLE_LIVE_URL =
   "wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent";
 
 function sendJson(client, value) {
-  if (client.readyState === WebSocket.OPEN) client.send(JSON.stringify(value));
+  if (client?.readyState === WebSocket.OPEN) client.send(JSON.stringify(value));
 }
 
 function isQuotaError(error) {
@@ -29,20 +29,40 @@ export function handleGeminiLiveUpgrade(request, socket, head) {
   const url = new URL(GOOGLE_LIVE_URL);
   url.searchParams.set("key", apiKey);
   const upstream = new WebSocket(url.toString());
-  let client;
+  let client = null;
   let closed = false;
+  let upstreamOpen = false;
+  let setupSent = false;
   let setupReady = false;
   let initialContext = null;
+  let initialHistorySent = false;
 
   const shutdown = (code = 1000, reason = "session ended") => {
     if (closed) return;
     closed = true;
-    try { if (upstream.readyState === WebSocket.OPEN || upstream.readyState === WebSocket.CONNECTING) upstream.close(code, reason); } catch {}
-    try { if (client && client.readyState === WebSocket.OPEN) client.close(code, reason); } catch {}
+    try {
+      if (upstream.readyState === WebSocket.OPEN || upstream.readyState === WebSocket.CONNECTING) {
+        upstream.close(code, reason);
+      }
+    } catch {}
+    try { if (client?.readyState === WebSocket.OPEN) client.close(code, reason); } catch {}
   };
 
-  upstream.on("open", () => {
-    const setup = {
+  const maybeStartSetup = () => {
+    if (closed || setupSent || !upstreamOpen || !initialContext) return;
+    setupSent = true;
+    const history = Array.isArray(initialContext.history) ? initialContext.history : [];
+    const context = createAssistantRequest({
+      history,
+      message: "",
+      memory: initialContext.memory,
+      mode: "live-voice"
+    });
+    const systemInstruction = context.systemInstruction +
+      "\nLIVE VOICE RULES: Reply in the same language the user speaks: Bengali, Hindi, or English. " +
+      "Use natural spoken Bengali script for Bengali. Keep normal answers concise. " +
+      "You are Jasmin, created by Salman. Never claim to be another assistant.";
+    upstream.send(JSON.stringify({
       setup: {
         model: "models/gemini-4-live",
         generationConfig: {
@@ -56,18 +76,7 @@ export function handleGeminiLiveUpgrade(request, socket, head) {
         },
         inputAudioTranscription: {},
         outputAudioTranscription: {},
-        systemInstruction: {
-          parts: [{
-            text: [
-              "You are Jasmin AI, created and developed by Salman.",
-              "Speak naturally and conversationally. Understand Bengali, Hindi and English.",
-              "Reply in the same language the user speaks. For Bengali, use natural Bengali and Bengali script; for Hindi, use Hindi; for English, use English.",
-              "Keep ordinary spoken replies concise. Do not repeat greetings or previous answers.",
-              "Never claim a phone action was completed unless the Android app confirms it.",
-              "Do not claim to be any other assistant."
-            ].join("\n")
-          }]
-        },
+        systemInstruction: { parts: [{ text: systemInstruction }] },
         realtimeInputConfig: {
           automaticActivityDetection: {
             disabled: false,
@@ -75,8 +84,12 @@ export function handleGeminiLiveUpgrade(request, socket, head) {
           }
         }
       }
-    };
-    upstream.send(JSON.stringify(setup));
+    }));
+  };
+
+  upstream.on("open", () => {
+    upstreamOpen = true;
+    maybeStartSetup();
   });
 
   upstream.on("message", (data, isBinary) => {
@@ -87,10 +100,11 @@ export function handleGeminiLiveUpgrade(request, socket, head) {
 
     if (message.setupComplete) {
       setupReady = true;
-      if (initialContext) {
-        const history = Array.isArray(initialContext.history) ? initialContext.history : [];
-        const turns = history
-          .filter(item => item && ["user", "model"].includes(item.role) && typeof item.text === "string" && item.text.trim())
+      if (!initialHistorySent && initialContext) {
+        initialHistorySent = true;
+        const turns = (Array.isArray(initialContext.history) ? initialContext.history : [])
+          .filter(item => item && ["user", "model"].includes(item.role) &&
+            typeof item.text === "string" && item.text.trim())
           .slice(-12)
           .map(item => ({ role: item.role, parts: [{ text: item.text.slice(0, 8000) }] }));
         if (turns.length) {
@@ -128,15 +142,14 @@ export function handleGeminiLiveUpgrade(request, socket, head) {
       for (const part of content.modelTurn?.parts || []) {
         const encoded = part?.inlineData?.data;
         if (encoded) {
-          try {
-            const pcm = Buffer.from(encoded, "base64");
-            if (pcm.length && client.readyState === WebSocket.OPEN) client.send(pcm, { binary: true });
-          } catch {}
+          const pcm = Buffer.from(encoded, "base64");
+          if (pcm.length && client?.readyState === WebSocket.OPEN) {
+            client.send(pcm, { binary: true });
+          }
         }
       }
       if (content.turnComplete) sendJson(client, { event: "turn_complete" });
     }
-
     if (message.goAway) sendJson(client, { event: "warning", message: "Live session is about to close." });
   });
 
@@ -186,6 +199,7 @@ export function handleGeminiLiveUpgrade(request, socket, head) {
             history: Array.isArray(event.history) ? event.history : [],
             memory: String(event.memory || "")
           };
+          maybeStartSetup();
         } else if (event.event === "text" && setupReady && typeof event.text === "string") {
           upstream.send(JSON.stringify({
             realtimeInput: { text: event.text.slice(0, 4000) }
@@ -201,4 +215,3 @@ export function handleGeminiLiveUpgrade(request, socket, head) {
     ws.on("error", () => shutdown(1011, "android websocket error"));
   });
 }
-
