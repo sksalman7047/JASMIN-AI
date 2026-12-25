@@ -101,9 +101,9 @@ class JasminLiveMicService : Service() {
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         when (intent?.action) {
             ACTION_STOP, JasminVoiceNotification.ACTION_END -> {
-                stopLive("User stopped voice session")
                 try { offlineEngine?.stop() } catch (_: Exception) {}
                 offlineEngine = null
+                stopLive("User stopped voice session")
                 stopForeground(STOP_FOREGROUND_REMOVE)
                 stopSelf()
                 return START_NOT_STICKY
@@ -119,6 +119,7 @@ class JasminLiveMicService : Service() {
                 if (!running.get()) {
                     try { offlineEngine?.stop() } catch (_: Exception) {}
                     offlineEngine = null
+                    restoreAudioRouting()
                     apiKey = intent?.getStringExtra(EXTRA_API_KEY).orEmpty()
                     memory = intent?.getStringExtra(EXTRA_MEMORY).orEmpty()
                     historyJson = intent?.getStringExtra(EXTRA_HISTORY).orEmpty().ifBlank { "[]" }
@@ -462,9 +463,9 @@ class JasminLiveMicService : Service() {
     }
 
     override fun onDestroy() {
-        stopLive("service destroyed", publishStopped = false)
         try { offlineEngine?.stop() } catch (_: Exception) {}
         offlineEngine = null
+        stopLive("service destroyed", publishStopped = false)
         restoreAudioRouting()
         try { tts?.stop(); tts?.shutdown() } catch (_: Exception) {}
         serviceScope.cancel()
