@@ -68,6 +68,7 @@ class JasminLiveMicService : Service() {
     private val running = AtomicBoolean(false)
     @Volatile private var muted = false
     @Volatile private var audioStartedForTurn = false
+    @Volatile private var offlineEngine: OfflineWhisperRecognitionEngine? = null
     @Volatile private var recorder: AudioRecord? = null
     @Volatile private var track: AudioTrack? = null
     @Volatile private var socket: WebSocket? = null
@@ -98,18 +99,23 @@ class JasminLiveMicService : Service() {
         when (intent?.action) {
             ACTION_STOP, JasminVoiceNotification.ACTION_END -> {
                 stopLive("User stopped voice session")
+                try { offlineEngine?.stop() } catch (_: Exception) {}
+                offlineEngine = null
                 stopForeground(STOP_FOREGROUND_REMOVE)
                 stopSelf()
                 return START_NOT_STICKY
             }
             ACTION_SET_MUTED, JasminVoiceNotification.ACTION_MUTE -> {
                 muted = if (intent.hasExtra(EXTRA_MUTED)) intent.getBooleanExtra(EXTRA_MUTED, false) else !muted
+                offlineEngine?.setMuted(muted)
                 JasminVoiceNotification.show(this, muted)
                 publish(EVENT_STATUS, if (muted) "MICROPHONE MUTED" else "LISTENING...")
                 return START_NOT_STICKY
             }
             ACTION_START, null -> {
                 if (!running.get()) {
+                    try { offlineEngine?.stop() } catch (_: Exception) {}
+                    offlineEngine = null
                     apiKey = intent?.getStringExtra(EXTRA_API_KEY).orEmpty()
                     memory = intent?.getStringExtra(EXTRA_MEMORY).orEmpty()
                     historyJson = intent?.getStringExtra(EXTRA_HISTORY).orEmpty().ifBlank { "[]" }
@@ -188,10 +194,7 @@ class JasminLiveMicService : Service() {
                             publish(EVENT_QUOTA, event.optString("message"))
                             stopLive("Gemini Free Tier quota reached", publishStopped = false)
                             speakQuotaFallback()
-                            android.os.Handler(mainLooper).postDelayed({
-                                stopForeground(STOP_FOREGROUND_REMOVE)
-                                stopSelf()
-                            }, 6000L)
+                            startOfflineFallback()
                         }
                         "error", "closed" -> {
                             val message = event.optString("message", "Gemini Live connection closed.")
@@ -238,10 +241,7 @@ class JasminLiveMicService : Service() {
                     publish(EVENT_QUOTA, "Gemini Free Tier limit শেষ হয়েছে। Quota reset হলে আবার কথা বলতে পারবে।")
                     stopLive("Gemini quota reached", publishStopped = false)
                     speakQuotaFallback()
-                    android.os.Handler(mainLooper).postDelayed({
-                        stopForeground(STOP_FOREGROUND_REMOVE)
-                        stopSelf()
-                    }, 6000L)
+                    startOfflineFallback()
                     return
                 } else {
                     publish(EVENT_ERROR, "Gemini Live connection failed: $detail")
@@ -362,6 +362,33 @@ class JasminLiveMicService : Service() {
         }
     }
 
+    private fun startOfflineFallback() {
+        if (offlineEngine != null) return
+        publish(EVENT_STATUS, "GEMINI LIMIT REACHED — STARTING LOCAL VOICE COMMANDS...")
+        configureAudio()
+        val engine = OfflineWhisperRecognitionEngine(
+            context = applicationContext,
+            onPartial = { text -> publish(EVENT_PARTIAL, text) },
+            onSpeechStarted = { publish(EVENT_SPEECH_STARTED, "") },
+            onFinal = { text -> publish(EVENT_FINAL, text) },
+            onStatus = { text -> publish(EVENT_STATUS, text) },
+            onFatalError = { text ->
+                publish(EVENT_ERROR, "OFFLINE VOICE FALLBACK FAILED: $text")
+                stopForeground(STOP_FOREGROUND_REMOVE)
+                stopSelf()
+            }
+        )
+        offlineEngine = engine
+        engine.setMuted(muted)
+        serviceScope.launch {
+            try {
+                engine.start()
+            } catch (e: Exception) {
+                publish(EVENT_ERROR, "OFFLINE VOICE FALLBACK FAILED: ${e.message}")
+            }
+        }
+    }
+
     private fun speakQuotaFallback() {
         try {
             if (ttsReady) {
@@ -424,6 +451,8 @@ class JasminLiveMicService : Service() {
 
     override fun onDestroy() {
         stopLive("service destroyed", publishStopped = false)
+        try { offlineEngine?.stop() } catch (_: Exception) {}
+        offlineEngine = null
         try { tts?.stop(); tts?.shutdown() } catch (_: Exception) {}
         serviceScope.cancel()
         super.onDestroy()
