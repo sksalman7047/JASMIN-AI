@@ -450,6 +450,8 @@ private fun JasminScreen(
     var savedMemory by remember { mutableStateOf("") }
     var geminiApiKey by remember { mutableStateOf("") }
     var partialSpeech by remember { mutableStateOf("") }
+    var liveInputTranscript by remember { mutableStateOf("") }
+    var liveOutputTranscript by remember { mutableStateOf("") }
     var speechRecognizerError by remember { mutableStateOf("") }
     var jasminState by remember { mutableStateOf(JasminState.IDLE) }
     val playbackController = remember { JasminPlaybackController() }
@@ -1037,14 +1039,72 @@ private fun JasminScreen(
                     }
                     JasminLiveMicService.EVENT_PARTIAL -> {
                         val partial = intent.getStringExtra(JasminLiveMicService.EXTRA_TEXT).orEmpty().trim()
-                        if (partial.isNotBlank()) {
-                            partialSpeech = partial
-                            // Do not interrupt TTS from partial transcripts. With loudspeaker playback,
-                            // Android SpeechRecognizer can transcribe Jasmin's own voice as partial text.
-                            // Wait for a final transcript and compare it with the assistant speech before
-                            // deciding whether this is a real user barge-in.
-                            Log.d("JASMIN_LIVE_ASR", "Partial transcript held for final echo classification")
+                        if (partial.isNotBlank()) partialSpeech = partial
+                    }
+                    JasminLiveMicService.EVENT_INPUT_TRANSCRIPT -> {
+                        val chunk = intent.getStringExtra(JasminLiveMicService.EXTRA_TEXT).orEmpty()
+                        if (chunk.isNotBlank()) liveInputTranscript += chunk
+                    }
+                    JasminLiveMicService.EVENT_OUTPUT_TRANSCRIPT -> {
+                        val chunk = intent.getStringExtra(JasminLiveMicService.EXTRA_TEXT).orEmpty()
+                        if (chunk.isNotBlank()) {
+                            if (liveInputTranscript.isNotBlank()) {
+                                val userText = liveInputTranscript.trim()
+                                lines.add(ChatLine(true, userText))
+                                conversationHistory.add(ChatLine(true, userText))
+                                while (conversationHistory.size > 20) conversationHistory.removeAt(0)
+                                liveInputTranscript = ""
+                            }
+                            liveOutputTranscript += chunk
+                            currentAssistantSpeech = liveOutputTranscript
+                            busy = true
+                            status = "JASMIN IS SPEAKING"
                         }
+                    }
+                    JasminLiveMicService.EVENT_AUDIO_STARTED -> {
+                        speaking = true
+                        busy = true
+                        jasminState = JasminState.SPEAKING
+                        status = "JASMIN IS SPEAKING"
+                    }
+                    JasminLiveMicService.EVENT_INTERRUPTED -> {
+                        speaking = false
+                        status = "JASMIN INTERRUPTED — LISTENING"
+                        jasminState = JasminState.LISTENING
+                    }
+                    JasminLiveMicService.EVENT_TURN_COMPLETE -> {
+                        if (liveInputTranscript.isNotBlank()) {
+                            val userText = liveInputTranscript.trim()
+                            lines.add(ChatLine(true, userText))
+                            conversationHistory.add(ChatLine(true, userText))
+                            while (conversationHistory.size > 20) conversationHistory.removeAt(0)
+                            liveInputTranscript = ""
+                        }
+                        if (liveOutputTranscript.isNotBlank()) {
+                            val assistantText = liveOutputTranscript.trim()
+                            lines.add(ChatLine(false, assistantText))
+                            conversationHistory.add(ChatLine(false, assistantText))
+                            while (conversationHistory.size > 20) conversationHistory.removeAt(0)
+                            lastAssistantSpeech = assistantText
+                            liveOutputTranscript = ""
+                            currentAssistantSpeech = ""
+                        }
+                        busy = false
+                        speaking = false
+                        listening = true
+                        microphoneMuted = false
+                        jasminState = JasminState.LISTENING
+                        status = "LISTENING..."
+                        partialSpeech = ""
+                    }
+                    JasminLiveMicService.EVENT_QUOTA -> {
+                        liveMicActive = false
+                        listening = false
+                        speaking = false
+                        busy = false
+                        jasminState = JasminState.ERROR
+                        speechRecognizerError = intent.getStringExtra(JasminLiveMicService.EXTRA_TEXT).orEmpty()
+                        status = "GEMINI FREE TIER LIMIT"
                     }
                     JasminLiveMicService.EVENT_FINAL -> {
                         val spoken = intent.getStringExtra(JasminLiveMicService.EXTRA_TEXT).orEmpty().trim()
@@ -1122,7 +1182,20 @@ private fun JasminScreen(
         try {
             ContextCompat.startForegroundService(
                 context,
-                Intent(context, JasminLiveMicService::class.java).setAction(JasminLiveMicService.ACTION_START)
+                Intent(context, JasminLiveMicService::class.java).apply {
+                    action = JasminLiveMicService.ACTION_START
+                    putExtra(JasminLiveMicService.EXTRA_API_KEY, geminiApiKey)
+                    putExtra(JasminLiveMicService.EXTRA_MEMORY, savedMemory)
+                    val historyJson = org.json.JSONArray()
+                    conversationHistory.takeLast(12).forEach { item ->
+                        historyJson.put(
+                            org.json.JSONObject()
+                                .put("role", if (item.fromUser) "user" else "model")
+                                .put("text", item.text)
+                        )
+                    }
+                    putExtra(JasminLiveMicService.EXTRA_HISTORY, historyJson.toString())
+                }
             )
             liveMicActive = true
         } catch (e: Exception) {
