@@ -452,6 +452,7 @@ private fun JasminScreen(
     var partialSpeech by remember { mutableStateOf("") }
     var liveInputTranscript by remember { mutableStateOf("") }
     var liveOutputTranscript by remember { mutableStateOf("") }
+    var offlineOnlyMode by remember { mutableStateOf(false) }
     var speechRecognizerError by remember { mutableStateOf("") }
     var jasminState by remember { mutableStateOf(JasminState.IDLE) }
     val playbackController = remember { JasminPlaybackController() }
@@ -892,7 +893,11 @@ private fun JasminScreen(
                         jasminState = JasminState.THINKING
                         speaking = false
                     }
-                    chatRequest(message, conversationHistory.dropLast(1), savedMemory, geminiApiKey)
+                    if (offlineOnlyMode) {
+                        "Gemini Free Tier limit শেষ হয়েছে। এখন আমি ফোনের local command চালাতে পারি, কিন্তু নতুন AI প্রশ্নের উত্তর দিতে ইন্টারনেটের Gemini quota দরকার।"
+                    } else {
+                        chatRequest(message, conversationHistory.dropLast(1), savedMemory, geminiApiKey)
+                    }
                 }
             }
 
@@ -919,7 +924,11 @@ private fun JasminScreen(
                 lastAssistantSpeech = answer
                 assistantSpeechFinishedAt = 0L
                 // All spoken replies use Fish Audio Sarah MP3 playback. No Android TTS fallback.
-                val error = speakRequest(context, answer, playbackController)
+                val error = if (offlineOnlyMode) {
+                    speakAndroidTts(context, answer)
+                } else {
+                    speakRequest(context, answer, playbackController)
+                }
                 Log.i("JASMIN_TIMING", "TTS playback finished after ${SystemClock.elapsedRealtime() - ttsStartedAt}ms")
 
                 speaking = false
@@ -1098,13 +1107,14 @@ private fun JasminScreen(
                         partialSpeech = ""
                     }
                     JasminLiveMicService.EVENT_QUOTA -> {
-                        liveMicActive = false
+                        liveMicActive = true
+                        offlineOnlyMode = true
                         listening = false
                         speaking = false
                         busy = false
-                        jasminState = JasminState.ERROR
+                        jasminState = JasminState.THINKING
                         speechRecognizerError = intent.getStringExtra(JasminLiveMicService.EXTRA_TEXT).orEmpty()
-                        status = "GEMINI FREE TIER LIMIT"
+                        status = "GEMINI LIMIT — LOCAL COMMANDS ONLY"
                     }
                     JasminLiveMicService.EVENT_FINAL -> {
                         val spoken = intent.getStringExtra(JasminLiveMicService.EXTRA_TEXT).orEmpty().trim()
@@ -1171,6 +1181,7 @@ private fun JasminScreen(
         if (liveMicActive) return
         voiceOnlyMode = false
         continuousVoiceMode = true
+        offlineOnlyMode = false
         selectedTab = "Home"
         status = "CONNECTING..."
         jasminState = JasminState.THINKING
@@ -3414,6 +3425,47 @@ private suspend fun visionRequest(imageBytes: ByteArray, question: String, gemin
         }
     }
 
+// Device speech fallback used when Gemini or Fish Audio is unavailable.
+private suspend fun speakAndroidTts(context: Context, text: String): String? =
+    withContext(Dispatchers.Main) {
+        val completed = CompletableDeferred<String?>()
+        val utteranceId = UUID.randomUUID().toString()
+        var engine: TextToSpeech? = null
+        engine = TextToSpeech(context.applicationContext) { status ->
+            val speaker = engine
+            if (speaker == null) return@TextToSpeech
+            if (status != TextToSpeech.SUCCESS) {
+                if (!completed.isCompleted) completed.complete("Android device speech engine could not start.")
+                return@TextToSpeech
+            }
+            val bengali = speaker.setLanguage(Locale("bn", "IN"))
+            if (bengali < TextToSpeech.LANG_AVAILABLE) {
+                val hindi = speaker.setLanguage(Locale("hi", "IN"))
+                if (hindi < TextToSpeech.LANG_AVAILABLE) speaker.setLanguage(Locale.US)
+            }
+            speaker.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
+                override fun onStart(id: String?) {}
+                override fun onDone(id: String?) {
+                    if (!completed.isCompleted) completed.complete(null)
+                }
+                override fun onError(id: String?) {
+                    if (!completed.isCompleted) completed.complete("Android device speech playback failed.")
+                }
+            })
+            val result = speaker.speak(text, TextToSpeech.QUEUE_FLUSH, null, utteranceId)
+            if (result == TextToSpeech.ERROR && !completed.isCompleted) {
+                completed.complete("Android device speech playback failed.")
+            }
+        }
+        try {
+            withTimeout(45_000L) { completed.await() }
+        } catch (e: Exception) {
+            "Android device speech timeout: ${e.message ?: "unknown"}"
+        } finally {
+            try { engine?.stop(); engine?.shutdown() } catch (_: Exception) {}
+        }
+    }
+
 // FISH AUDIO SARAH TEXT TO SPEECH
 
 private suspend fun speakRequest(
@@ -3471,7 +3523,8 @@ private suspend fun speakRequest(
             }
         }
     } catch (e: Exception) {
-        return "Fish Audio Sarah voice error: ${e.message ?: "Audio request failed"}"
+        Log.w("JASMIN_TTS", "Fish Audio unavailable; using Android device TTS", e)
+        return speakAndroidTts(context, text)
     }
 
     return withContext(Dispatchers.Main) {
