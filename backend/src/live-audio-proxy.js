@@ -77,6 +77,7 @@ export function handleGeminiLiveUpgrade(request, socket, head) {
         inputAudioTranscription: {},
         outputAudioTranscription: {},
         systemInstruction: { parts: [{ text: systemInstruction }] },
+        historyConfig: { initialHistoryInClientContent: true },
         realtimeInputConfig: {
           automaticActivityDetection: {
             disabled: false,
@@ -107,11 +108,9 @@ export function handleGeminiLiveUpgrade(request, socket, head) {
             typeof item.text === "string" && item.text.trim())
           .slice(-12)
           .map(item => ({ role: item.role, parts: [{ text: item.text.slice(0, 8000) }] }));
-        if (turns.length) {
-          upstream.send(JSON.stringify({
-            clientContent: { turns, turnComplete: true }
-          }));
-        }
+        upstream.send(JSON.stringify({
+          clientContent: { turns, turnComplete: true }
+        }));
       }
       sendJson(client, { event: "ready" });
       return;
