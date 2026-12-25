@@ -67,6 +67,7 @@ class JasminLiveMicService : Service() {
     private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val running = AtomicBoolean(false)
     @Volatile private var muted = false
+    @Volatile private var audioStartedForTurn = false
     @Volatile private var recorder: AudioRecord? = null
     @Volatile private var track: AudioTrack? = null
     @Volatile private var socket: WebSocket? = null
@@ -175,10 +176,14 @@ class JasminLiveMicService : Service() {
                         "input_transcript" -> publish(EVENT_INPUT_TRANSCRIPT, event.optString("text"))
                         "output_transcript" -> publish(EVENT_OUTPUT_TRANSCRIPT, event.optString("text"))
                         "interrupted" -> {
+                            audioStartedForTurn = false
                             flushPlayback()
                             publish(EVENT_INTERRUPTED, "")
                         }
-                        "turn_complete" -> publish(EVENT_TURN_COMPLETE, "")
+                        "turn_complete" -> {
+                            audioStartedForTurn = false
+                            publish(EVENT_TURN_COMPLETE, "")
+                        }
                         "quota" -> {
                             publish(EVENT_QUOTA, event.optString("message"))
                             stopLive("Gemini Free Tier quota reached", publishStopped = false)
@@ -209,7 +214,10 @@ class JasminLiveMicService : Service() {
                 try {
                     val output = ensureTrack()
                     if (output.playState != AudioTrack.PLAYSTATE_PLAYING) output.play()
-                    publish(EVENT_AUDIO_STARTED, "")
+                    if (!audioStartedForTurn) {
+                        audioStartedForTurn = true
+                        publish(EVENT_AUDIO_STARTED, "")
+                    }
                     var offset = 0
                     while (offset < pcm.size && running.get()) {
                         val written = output.write(pcm, offset, pcm.size - offset, AudioTrack.WRITE_BLOCKING)
