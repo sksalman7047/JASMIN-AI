@@ -1112,6 +1112,9 @@ private fun JasminScreen(
                         listening = false
                         speaking = false
                         busy = false
+                        currentAssistantSpeech = ""
+                        lastAssistantSpeech = ""
+                        assistantSpeechFinishedAt = 0L
                         jasminState = JasminState.THINKING
                         speechRecognizerError = intent.getStringExtra(JasminLiveMicService.EXTRA_TEXT).orEmpty()
                         status = "GEMINI LIMIT — LOCAL COMMANDS ONLY"
