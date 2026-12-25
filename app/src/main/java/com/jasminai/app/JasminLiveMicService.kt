@@ -420,8 +420,17 @@ class JasminLiveMicService : Service() {
         sendBroadcast(Intent(ACTION_EVENT).setPackage(packageName).putExtra(EXTRA_TYPE, type).putExtra(EXTRA_TEXT, text))
     }
 
+    private fun restoreAudioRouting() {
+        try {
+            audioManager?.let { manager -> previousAudioMode?.let { manager.mode = it } }
+        } catch (_: Exception) {}
+        audioManager = null
+        previousAudioMode = null
+    }
+
     private fun stopLive(reason: String, publishStopped: Boolean = true) {
         if (!running.getAndSet(false)) {
+            restoreAudioRouting()
             if (publishStopped) publish(EVENT_STOPPED, "")
             return
         }
@@ -441,11 +450,7 @@ class JasminLiveMicService : Service() {
         socket = null
         try { client?.dispatcher?.executorService?.shutdown() } catch (_: Exception) {}
         client = null
-        try {
-            audioManager?.let { manager -> previousAudioMode?.let { manager.mode = it } }
-        } catch (_: Exception) {}
-        audioManager = null
-        previousAudioMode = null
+        restoreAudioRouting()
         if (publishStopped) publish(EVENT_STOPPED, "")
     }
 
@@ -453,6 +458,7 @@ class JasminLiveMicService : Service() {
         stopLive("service destroyed", publishStopped = false)
         try { offlineEngine?.stop() } catch (_: Exception) {}
         offlineEngine = null
+        restoreAudioRouting()
         try { tts?.stop(); tts?.shutdown() } catch (_: Exception) {}
         serviceScope.cancel()
         super.onDestroy()
