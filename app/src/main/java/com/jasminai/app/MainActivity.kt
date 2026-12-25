@@ -1077,6 +1077,14 @@ private fun JasminScreen(
                         status = "JASMIN IS SPEAKING"
                     }
                     JasminLiveMicService.EVENT_INTERRUPTED -> {
+                        if (liveOutputTranscript.isNotBlank()) {
+                            val partialAnswer = liveOutputTranscript.trim()
+                            lines.add(ChatLine(false, partialAnswer))
+                            conversationHistory.add(ChatLine(false, partialAnswer))
+                            while (conversationHistory.size > 20) conversationHistory.removeAt(0)
+                            liveOutputTranscript = ""
+                            currentAssistantSpeech = ""
+                        }
                         speaking = false
                         status = "JASMIN INTERRUPTED — LISTENING"
                         jasminState = JasminState.LISTENING
