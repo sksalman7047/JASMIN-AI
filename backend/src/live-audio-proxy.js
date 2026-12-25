@@ -1,5 +1,6 @@
-import { WebSocket } from "ws";
-import { createAssistantRequest } from "./assistant-core.js";
+import { WebSocket, WebSocketServer } from "ws";
+
+const liveProxyServer = new WebSocketServer({ noServer: true });
 
 const GOOGLE_LIVE_URL =
   "wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent";
@@ -159,9 +160,7 @@ export function handleGeminiLiveUpgrade(request, socket, head) {
     }
   });
 
-  const { WebSocketServer } = awaitImportWebSocketServer();
-  const server = new WebSocketServer({ noServer: true });
-  server.handleUpgrade(request, socket, head, ws => {
+  liveProxyServer.handleUpgrade(request, socket, head, ws => {
     client = ws;
     ws.on("message", (data, isBinary) => {
       if (closed) return;
@@ -203,6 +202,3 @@ export function handleGeminiLiveUpgrade(request, socket, head) {
   });
 }
 
-function awaitImportWebSocketServer() {
-  return { WebSocketServer: class extends (WebSocket.Server || Object) {} };
-}
