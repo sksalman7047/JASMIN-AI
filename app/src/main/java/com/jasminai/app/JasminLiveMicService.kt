@@ -193,8 +193,7 @@ class JasminLiveMicService : Service() {
                         "quota" -> {
                             publish(EVENT_QUOTA, event.optString("message"))
                             stopLive("Gemini Free Tier quota reached", publishStopped = false)
-                            speakQuotaFallback()
-                            startOfflineFallback()
+                            announceQuotaThenStartOffline()
                         }
                         "error", "closed" -> {
                             val message = event.optString("message", "Gemini Live connection closed.")
@@ -240,8 +239,7 @@ class JasminLiveMicService : Service() {
                 if (response?.code == 429 || detail.contains("quota", true) || detail.contains("429")) {
                     publish(EVENT_QUOTA, "Gemini Free Tier limit শেষ হয়েছে। Quota reset হলে আবার কথা বলতে পারবে।")
                     stopLive("Gemini quota reached", publishStopped = false)
-                    speakQuotaFallback()
-                    startOfflineFallback()
+                    announceQuotaThenStartOffline()
                     return
                 } else {
                     publish(EVENT_ERROR, "Gemini Live connection failed: $detail")
@@ -360,6 +358,16 @@ class JasminLiveMicService : Service() {
         } catch (e: Exception) {
             Log.w(TAG, "Could not flush interrupted audio", e)
         }
+    }
+
+    private fun announceQuotaThenStartOffline() {
+        val wasMuted = muted
+        muted = true
+        speakQuotaFallback()
+        android.os.Handler(mainLooper).postDelayed({
+            if (!wasMuted) muted = false
+            startOfflineFallback()
+        }, 5500L)
     }
 
     private fun startOfflineFallback() {
